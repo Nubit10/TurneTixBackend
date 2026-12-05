@@ -1,0 +1,90 @@
+# Plan de migración del monolito por módulos
+
+Origen: `C:\Users\Daniel Rivero\Documents\Sistema De Turnos` (Next.js 16,
+Prisma, PostgreSQL). Es **solo lectura**: de allí se sacan reglas, no se toca.
+
+Cada módulo de abajo se convierte en **una spec** (`SPEC-NN`) cuando le llega
+su turno. No se escriben todas por adelantado: cada una se escribe leyendo el
+código del monolito en ese momento, porque esa es la fuente de verdad de las
+reglas.
+
+## Reglas de la migración
+
+1. **La fuente de verdad del comportamiento es el monolito.** Validaciones,
+   orden, estados, mensajes y casos borde se copian de `lib/<dominio>/` y de sus
+   pruebas (`tests/*.test.mjs`, ~300 archivos). Antes de escribir una spec,
+   lee las pruebas de ese dominio: ahí están los casos que ya rompieron.
+2. **Todo es multi-negocio desde el primer módulo.** Cada entidad lleva
+   `negocio` (`negocioId`), cada consulta filtra por el negocio del token, y
+   cada `@unique` del monolito se vuelve `@Unique(['negocio', ...])`.
+3. **Los índices escritos a mano del monolito** (nombres únicos sin distinguir
+   mayúsculas, cupo manual único, etc.) se recrean con `@Index(..., { unique:
+   true, where })` o en migración, ahora incluyendo `negocioId`.
+4. **Copia todos los campos.** Un campo del monolito que se descarta en
+   silencio es un bug.
+5. Al cerrar cada spec: anotar aquí el módulo como hecho y qué rutas del
+   monolito ya tienen equivalente.
+
+## Módulos, en orden
+
+Cada uno depende de los anteriores.
+
+| # | Módulo | Origen en el monolito | Tablas | Spec | Estado |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **Negocios y cuentas** (multi-negocio, login por usuario, roles, secciones, sesiones revocadas) | `lib/usuarios`, `lib/permissions`, `lib/auth*`, `app/api/usuarios`, `app/api/cuenta` | `usuarios`, `sesiones_revocadas` + nueva `negocios` | SPEC-02 | ✅ verificada |
+| 2 | **Auditoría y seguridad** (registro de eventos, limitador de intentos, cifrado/huellas) | `lib/seguridad` | `eventos_seguridad` | SPEC-03 | ✅ verificada |
+| 3 | **Catálogos** (servicios, consultorios, profesionales, programas, especialidades, alias, consultorio temporal/habitual) | `lib/turnos/reglas-catalogo*`, `lib/programas`, `lib/especialidades`, `lib/catalogo-del-medico`, `app/api/turnos/{servicios,modulos,profesionales,programas,especialidades,consultorio-temporal}` | `servicios`, `modulos`, `alias_consultorio`, `profesionales`, `programas`, `especialidades`, `profesionales_*`, `asignaciones_temporales_consultorio` | SPEC-04 (servicios y consultorios), SPEC-05 (programas y especialidades), SPEC-06 (profesionales) | SPEC-04 ✅ verificada · SPEC-05 y 06 pendientes |
+| 4 | **Configuración del negocio** (ajustes, jornadas, reglas de cierre, marca/logo, fondos, nombres de secciones) | `lib/turnos/configuracion*`, `lib/marca`, `lib/fondos`, `app/api/turnos/{configuracion,reglas-de-cierre}`, `app/api/marca`, `app/api/fondos` | `configuracion`, `reglas_cierre_turnos` | — | pendiente |
+| 5 | **Agenda y citas** (CRUD, carga diaria XML/Excel, llegada/admisiones, cambio de profesional, purga) | `lib/citas`, `app/api/turnos/citas/*`, `app/api/turnos/agenda/*` | `citas`, `cargas_citas` | — | pendiente |
+| 6 | **Turnos** (generación al llegar, fila por médico, llamar, rellamar, atendido, ausente, cierre automático y fin de jornada) | `lib/turnos/reglas-{fila,llamado,cierre,recuperacion}*`, `barrido-fin-de-jornada`, `app/api/turnos/*` | `turnos`, `llamados_anteriores_rellamado` | — | pendiente |
+| 7 | **Consultorio del médico** (entrada con PIN de 6 dígitos, sesión del médico, actividad, llamar desde su consultorio) | `lib/consultorio`, `app/api/consultorio/*`, `app/api/medico`, `app/api/profesionales/*/pin` | `pines_profesional`, `accesos_profesional` | — | pendiente |
+| 8 | **Tiempo real** (canales en vivo para consultorio, panel y televisores) | `lib/realtime` (SSE en proceso) | — | — | pendiente |
+| 9 | **Televisores y cartelera** (vincular TV con PIN, grupos de TV, cobertura, estado de la cartelera, presentación) | `lib/pantallas`, `app/api/pantallas/*`, `app/api/turnos/pantalla` | `pantallas`, `pines_pantalla`, `grupos_tv*`, `pantallas_grupo`, `pines_generales_cedidos` | — | pendiente |
+| 10 | **Voz del llamado** (frase, cola de voz, audio generado) | `lib/voz`, `app/api/pantallas/voz/*` | — | — | pendiente |
+
+Notas del módulo 3: alias de consultorio van con el módulo 5 (los crea la
+carga de citas); unificar consultorios y ocupación de hoy, después del módulo 6.
+
+Fuera de la migración por ahora (ver `PRODUCT.md`): histórico, estadísticas,
+reportes, ventanilla del operador, demostración y simulación.
+
+## Decisiones que afectan a todos los módulos (resueltas 2026-12-05)
+
+- **D1 — Contrato: rutas nuevas.** No se copia el contrato del monolito. Rutas
+  REST por recurso, en inglés y kebab-case (estilo Vibetel), con el formato de
+  error de Nest (`{ message, error, statusCode }`). Las **reglas** sí se copian
+  del monolito; solo cambia la forma de la API. El frontend se adapta.
+- **D2 — Tiempo real: SSE.** Se mantiene SSE como en el monolito, con `@Sse`
+  de Nest. Nada de socket.io.
+- **D3 — Negocio.** El **personal** entra solo con usuario y contraseña: el
+  `username` es único en toda la plataforma y el negocio sale de la cuenta
+  (cambio del 2026-12-05, SPEC-02 v3; antes se escribía el código). Cada
+  negocio sigue teniendo un `code` (slug) único que **televisores y médicos**
+  indican al vincular el equipo / entrar con PIN, porque un PIN sí se repite
+  entre negocios.
+
+## Glosario monolito → DigiTurno
+
+Código, tablas y rutas en inglés; textos para el usuario en español. Usa
+**siempre** estos nombres; si falta uno, añádelo aquí antes de usarlo.
+
+| Monolito (español) | DigiTurno (código) | Ruta / tabla |
+| --- | --- | --- |
+| Negocio (nuevo; antes "hospital") | `Business` | `/businesses`, `businesses` |
+| Usuario / funcionario | `User` | `/users`, `users` |
+| Rol ADMINISTRADOR / OPERADOR | `UserRole.ADMIN` / `UserRole.OPERATOR` | |
+| Secciones (permisos del operador) | `sections` | |
+| Servicio | `Service` | `/services`, `services` |
+| Modo de fila COMPARTIDA / POR_PROFESIONAL | `QueueMode.SHARED` / `QueueMode.BY_PROFESSIONAL` | |
+| Clave externa (nombre en el reporte del hospital) | `externalKey` | |
+| Módulo / consultorio | `Office` | `/offices`, `offices` |
+| Profesional / médico | `Professional` | `/professionals`, `professionals` |
+| Programa | `Program` | `/programs` |
+| Especialidad | `Specialty` | `/specialties` |
+| Cita | `Appointment` | `/appointments` |
+| Carga de citas | `AppointmentImport` | `/appointment-imports` |
+| Turno | `Ticket` | `/tickets` |
+| Configuración | `BusinessSettings` | `/settings` |
+| Pantalla / televisor | `Screen` | `/screens` |
+| Grupo de TV | `ScreenGroup` | `/screen-groups` |
+| Evento de seguridad | `SecurityEvent` | `security_events` |
