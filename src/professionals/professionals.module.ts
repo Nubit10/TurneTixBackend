@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AppointmentsModule } from '../appointments/appointments.module';
 import { AuthModule } from '../auth/auth.module';
+import { OfficeAssignmentsModule } from '../office-assignments/office-assignments.module';
 import { OfficesModule } from '../offices/offices.module';
 import { ServicesModule } from '../services/services.module';
 import { ProfessionalProgram } from './entities/professional-program.entity';
@@ -21,6 +23,8 @@ import { ProfessionalsService } from './professionals.service';
     AuthModule,
     ServicesModule,
     OfficesModule,
+    OfficeAssignmentsModule,
+    AppointmentsModule,
   ],
   exports: [TypeOrmModule, ProfessionalsService],
 })

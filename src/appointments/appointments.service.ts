@@ -10,10 +10,14 @@ import { EntityManager, In, MoreThan, Not, Repository } from 'typeorm';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { User } from '../auth/entities/user.entity';
 import { Business } from '../businesses/entities/business.entity';
 import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { isForeignKeyViolation } from '../common/helpers/is-foreign-key-violation';
 import { isUniqueViolation } from '../common/helpers/is-unique-violation';
+import { Office } from '../offices/entities/office.entity';
+import { effectiveNumber } from '../offices/helpers/office-number';
+import { OfficeAssignmentsService } from '../office-assignments/office-assignments.service';
 import { Professional } from '../professionals/entities/professional.entity';
 import { PROFESSIONAL_NOT_FOUND } from '../professionals/professionals.service';
 import { EVENTS } from '../security/interfaces/security-events';
@@ -53,6 +57,7 @@ import {
   shiftFromTimes,
   worksInBlock,
 } from './helpers/booking-shift';
+import { buildSchedule, ScheduleDoctor } from './helpers/schedule';
 import {
   instantOf,
   isValidDate,
@@ -102,6 +107,7 @@ export class AppointmentsService {
     private readonly appointmentRepository: Repository<Appointment>,
     private readonly settingsService: SettingsService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly officeAssignments: OfficeAssignmentsService,
   ) {}
 
   private get manager(): EntityManager {
@@ -125,7 +131,7 @@ export class AppointmentsService {
       },
       order: { startsAt: 'ASC' },
     });
-    const attending = await this.attendingIds(scope.businessId);
+    const attending = await this.attendingIds(scope.businessId, date);
     return appointments
       .filter((a) => attending.has(a.professionalId))
       .map((a) => toPublicAppointment(a, scope.timeZone));
@@ -140,8 +146,9 @@ export class AppointmentsService {
     const professional = await this.professionalOf(
       scope.businessId,
       dto.professionalId,
+      dto.date,
     );
-    this.ensureAttends(professional, dto.date);
+    this.ensureAttends(professional);
     ensureByProfessional(professional);
     const document = normalizeDocument(dto.patientDocument);
     if (!document) throw new BadRequestException(NO_DOCUMENT);
@@ -183,8 +190,9 @@ export class AppointmentsService {
     const professional = await this.professionalOf(
       scope.businessId,
       dto.professionalId ?? appointment.professionalId,
+      dto.date,
     );
-    this.ensureAttends(professional, dto.date);
+    this.ensureAttends(professional);
     ensureByProfessional(professional);
     const startsAt = await this.ensureSlot(
       scope,
@@ -277,6 +285,7 @@ export class AppointmentsService {
     const target = await this.professionalOf(
       scope.businessId,
       dto.professionalId,
+      appointment.date,
     );
     rejectIf(
       changeRequestProblem({
@@ -285,7 +294,7 @@ export class AppointmentsService {
         reason: dto.reason,
       }),
     );
-    this.ensureAttends(target, appointment.date);
+    this.ensureAttends(target);
     const ticket = await this.ticketToMove(appointment);
     rejectIf(whyNotChangeProfessional(appointment.status, ticket));
     const time = wallClockOf(appointment.startsAt, scope.timeZone).time;
@@ -334,7 +343,7 @@ export class AppointmentsService {
     const scope = await this.scopeOf(user);
     ensureValidDate(date);
     const [professionals, settings, ofDay] = await Promise.all([
-      this.professionalsInPlace(scope.businessId),
+      this.professionalsInPlace(scope.businessId, date),
       this.settingsService.ofBusiness(scope.businessId),
       this.appointmentRepository.find({
         where: {
@@ -376,7 +385,7 @@ export class AppointmentsService {
       group.professionals.push({
         id: p.id,
         name: p.name,
-        office: this.officeOfDay(p, date)?.name ?? null,
+        office: p.office?.name ?? null,
         shift: shiftFromTimes(timesOf.get(p.id) ?? [], settings) ?? p.shift,
       });
       groups.set(p.serviceId, group);
@@ -414,7 +423,7 @@ export class AppointmentsService {
       }),
     ]);
 
-    const places = await this.professionalsInPlace(scope.businessId, [
+    const places = await this.professionalsInPlace(scope.businessId, today, [
       ...new Set(ofToday.map((a) => a.professionalId)),
     ]);
     const placeById = new Map(places.map((p) => [p.id, p]));
@@ -430,6 +439,131 @@ export class AppointmentsService {
       }),
       upcoming: upcoming.map((a) => toPublicAppointment(a, scope.timeZone)),
     };
+  }
+
+  /**
+   * La parrilla del día (SPEC-09): médicos que atienden ese día (con su
+   * consultorio del día) de servicios por profesional, sus citas vivas en
+   * celdas, y lo que no cae en ninguna en `outsideHours`.
+   */
+  async schedule(user: AuthenticatedUser, date: string) {
+    const scope = await this.scopeOf(user);
+    ensureValidDate(date);
+    const [settings, appointments, professionals] = await Promise.all([
+      this.settingsService.ofBusiness(scope.businessId),
+      this.appointmentRepository.find({
+        where: {
+          businessId: scope.businessId,
+          date,
+          status: Not(AppointmentStatus.CANCELLED),
+        },
+        order: { startsAt: 'ASC' },
+      }),
+      this.manager.find(Professional, {
+        where: { businessId: scope.businessId },
+        relations: PLACE,
+      }),
+    ]);
+    const temporary = await this.withOfficeOfDay(
+      scope.businessId,
+      professionals,
+      date,
+    );
+
+    const attending = professionals.filter((p) => !whyNotAttending(placeOf(p)));
+    const attendingIds = new Set(attending.map((p) => p.id));
+    const doctors: ScheduleDoctor[] = attending
+      .filter((p) => p.service?.queueMode === QueueMode.BY_PROFESSIONAL)
+      .map((p) => ({
+        professionalId: p.id,
+        name: p.name,
+        shift: p.shift,
+        serviceId: p.serviceId,
+        service: p.service?.name ?? '',
+        officeId: p.office?.id ?? null,
+        office: p.office?.name ?? null,
+        officeService: p.office?.service?.name ?? null,
+        officeNumber: p.office ? effectiveNumber(p.office) : null,
+        temporary: temporary.has(p.id),
+      }));
+
+    const visible = appointments.filter((a) =>
+      attendingIds.has(a.professionalId),
+    );
+    const professionalNames = new Map(professionals.map((p) => [p.id, p.name]));
+    const userIds = [
+      ...new Set(visible.map((a) => a.reassignedBy).filter((id) => id)),
+    ] as string[];
+    const users = userIds.length
+      ? await this.manager.find(User, {
+          where: { id: In(userIds) },
+          select: { id: true, fullName: true },
+        })
+      : [];
+    const userNames = new Map(users.map((u) => [u.id, u.fullName]));
+
+    const items = visible.map((a) => {
+      const shown = toPublicAppointment(a, scope.timeZone);
+      return {
+        professionalId: a.professionalId,
+        time: shown.time,
+        value: {
+          ...shown,
+          // ARRIVED depende de su turno: llega con el módulo 6.
+          cannotMoveReason:
+            a.status === AppointmentStatus.ARRIVED
+              ? null
+              : whyNotChangeProfessional(a.status, null),
+          previousProfessionalName: a.previousProfessionalId
+            ? (professionalNames.get(a.previousProfessionalId) ?? null)
+            : null,
+          reassignedByName: a.reassignedBy
+            ? (userNames.get(a.reassignedBy) ?? null)
+            : null,
+        },
+      };
+    });
+
+    const { blocks, outsideHours } = buildSchedule({
+      hours: settings,
+      appointmentMinutes: settings.appointmentMinutes,
+      doctors,
+      items,
+    });
+    return {
+      date,
+      appointmentMinutes: settings.appointmentMinutes,
+      blocks,
+      outsideHours,
+    };
+  }
+
+  /** Qué jornada trabaja HOY cada médico, por sus citas vivas de hoy. */
+  async shiftsToday(user: AuthenticatedUser) {
+    const scope = await this.scopeOf(user);
+    const date = todayIn(scope.timeZone);
+    const [settings, appointments] = await Promise.all([
+      this.settingsService.ofBusiness(scope.businessId),
+      this.appointmentRepository.find({
+        where: {
+          businessId: scope.businessId,
+          date,
+          status: Not(AppointmentStatus.CANCELLED),
+        },
+        select: { professionalId: true, startsAt: true },
+      }),
+    ]);
+    const timesOf = new Map<string, string[]>();
+    for (const a of appointments)
+      timesOf.set(a.professionalId, [
+        ...(timesOf.get(a.professionalId) ?? []),
+        wallClockOf(a.startsAt, scope.timeZone).time,
+      ]);
+    const shifts = [...timesOf].flatMap(([professionalId, times]) => {
+      const shift = shiftFromTimes(times, settings);
+      return shift ? [{ professionalId, shift }] : [];
+    });
+    return { date, shifts };
   }
 
   // --- Reglas ---
@@ -588,12 +722,9 @@ export class AppointmentsService {
     throw new BadRequestException(why(now.status) ?? CHANGED_MEANWHILE);
   }
 
-  private ensureAttends(professional: Professional, date: string) {
-    rejectIf(
-      whyNotAttending(
-        placeOf(professional, this.officeOfDay(professional, date)),
-      ),
-    );
+  /** El médico ya viene con el consultorio de ese día (`professionalOf`). */
+  private ensureAttends(professional: Professional) {
+    rejectIf(whyNotAttending(placeOf(professional)));
   }
 
   private whyNot(professional: Professional | undefined, use: AttendUse) {
@@ -610,12 +741,31 @@ export class AppointmentsService {
   }
 
   /**
-   * El consultorio en que atiende ese día. Hoy, el habitual; SPEC-09 suma el
-   * consultorio temporal.
+   * Pone a cada médico el consultorio en que atiende ESE día: el temporal
+   * vigente, o el habitual (SPEC-09). Son copias leídas para decidir; esta
+   * clase nunca guarda médicos, así que su ficha no se toca.
    */
-  private officeOfDay(professional: Professional, date: string) {
-    void date;
-    return professional.office ?? null;
+  private async withOfficeOfDay(
+    businessId: string,
+    professionals: Professional[],
+    date: string,
+  ): Promise<Set<string>> {
+    const temporaries = await this.officeAssignments.ofDay(businessId, date);
+    const ids = [...new Set([...temporaries.values()].map((a) => a.officeId))];
+    const offices = ids.length
+      ? await this.manager.find(Office, {
+          where: { id: In(ids), businessId },
+          relations: { service: true },
+        })
+      : [];
+    const byId = new Map(offices.map((o) => [o.id, o]));
+    for (const p of professionals) {
+      const assignment = temporaries.get(p.id);
+      if (!assignment) continue;
+      p.officeId = assignment.officeId;
+      p.office = byId.get(assignment.officeId) ?? null;
+    }
+    return new Set(temporaries.keys());
   }
 
   /**
@@ -627,8 +777,11 @@ export class AppointmentsService {
     return Promise.resolve(null);
   }
 
-  private async attendingIds(businessId: string): Promise<Set<string>> {
-    const professionals = await this.professionalsInPlace(businessId);
+  private async attendingIds(
+    businessId: string,
+    date: string,
+  ): Promise<Set<string>> {
+    const professionals = await this.professionalsInPlace(businessId, date);
     return new Set(
       professionals
         .filter((p) => !whyNotAttending(placeOf(p)))
@@ -636,22 +789,29 @@ export class AppointmentsService {
     );
   }
 
-  private professionalsInPlace(businessId: string, ids?: string[]) {
-    if (ids && ids.length === 0) return Promise.resolve([]);
-    return this.manager.find(Professional, {
+  /** Con su servicio y el consultorio de ESE día. */
+  private async professionalsInPlace(
+    businessId: string,
+    date: string,
+    ids?: string[],
+  ): Promise<Professional[]> {
+    if (ids && ids.length === 0) return [];
+    const professionals = await this.manager.find(Professional, {
       where: { businessId, ...(ids ? { id: In(ids) } : {}) },
       relations: PLACE,
     });
+    await this.withOfficeOfDay(businessId, professionals, date);
+    return professionals;
   }
 
   private async professionalOf(
     businessId: string,
     id: string,
+    date: string,
   ): Promise<Professional> {
-    const professional = await this.manager.findOne(Professional, {
-      where: { businessId, id },
-      relations: PLACE,
-    });
+    const [professional] = await this.professionalsInPlace(businessId, date, [
+      id,
+    ]);
     if (!professional) throw new NotFoundException(PROFESSIONAL_NOT_FOUND);
     return professional;
   }
@@ -710,10 +870,8 @@ function ensureByProfessional(professional: Professional) {
     throw new BadRequestException(sharedService(service.name));
 }
 
-function placeOf(
-  professional: Professional,
-  office = professional.office ?? null,
-): ProfessionalInPlace {
+function placeOf(professional: Professional): ProfessionalInPlace {
+  const office = professional.office ?? null;
   return {
     professional: { name: professional.name, isActive: professional.isActive },
     service: professional.service

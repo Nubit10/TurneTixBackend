@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,10 +10,14 @@ import {
   DataSource,
   EntityManager,
   In,
+  MoreThanOrEqual,
   Not,
   ObjectLiteral,
   Repository,
 } from 'typeorm';
+import { Appointment } from '../appointments/entities/appointment.entity';
+import { isValidDate } from '../appointments/helpers/local-time';
+import { AppointmentStatus } from '../appointments/interfaces/appointment-status';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -27,6 +32,19 @@ import { isUniqueViolation } from '../common/helpers/is-unique-violation';
 import { normalizedName } from '../common/helpers/normalized-name';
 import { Office } from '../offices/entities/office.entity';
 import { OfficesService } from '../offices/offices.service';
+import { UsualOfficeDto } from '../office-assignments/dto/office-move.dto';
+import { moveMessage } from '../office-assignments/helpers/move-message';
+import {
+  Move,
+  OnConflict,
+  planUsual,
+} from '../office-assignments/helpers/office-capacity';
+import {
+  capacityConflict,
+  NO_END,
+  OfficeAssignmentsService,
+  toDoctor,
+} from '../office-assignments/office-assignments.service';
 import { Program } from '../programs/entities/program.entity';
 import { changedFields } from '../security/helpers/changed-fields';
 import { EVENTS } from '../security/interfaces/security-events';
@@ -64,6 +82,31 @@ const nameTaken = (name: string) =>
   `Ya existe un profesional llamado "${name}".`;
 const sharedService = (name: string) =>
   `${name} atiende por ventanilla (orden de llegada), así que no lleva profesionales asignados.`;
+const hasAppointments = (name: string, service: string) =>
+  `${name} tiene citas programadas en ${service}. Atiéndelas o cancélalas antes de cambiarle el servicio.`;
+const INACTIVE = 'El profesional indicado no existe o está inactivo.';
+const INVALID_DATE = 'Indica una fecha que exista, en formato AAAA-MM-DD.';
+const NOT_PENDING =
+  'Uno de los cambios temporales elegidos ya no está vigente o no es de este médico. Vuelve a abrir la ventana.';
+const MOVED_MEANWHILE =
+  'Otra persona acaba de mover a un médico. Vuelve a intentarlo.';
+
+/** Un médico mudado de consultorio habitual y cómo estaba antes, para auditarlo. */
+interface Moved {
+  professional: Professional;
+  before: LegibleProfessional;
+}
+
+/** La ficha como la lee una persona (auditoría). */
+interface LegibleProfessional {
+  name: string;
+  service: string | null;
+  shift: string;
+  fixedShift: boolean;
+  office: string | null;
+  fixedOffice: boolean;
+  isActive: boolean;
+}
 
 /** Programas o especialidades: la misma asignación, otra tabla y otros textos. */
 export type CatalogKind = 'programs' | 'specialties';
@@ -120,6 +163,7 @@ export class ProfessionalsService {
     private readonly servicesService: ServicesService,
     private readonly officesService: OfficesService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly officeAssignments: OfficeAssignmentsService,
   ) {}
 
   // --- Ficha ---
@@ -127,16 +171,51 @@ export class ProfessionalsService {
   /** Los inactivos solo para quien administra el catálogo de médicos. */
   async findAll(
     user: AuthenticatedUser,
-    query: { serviceId?: string; all?: boolean },
+    query: { serviceId?: string; all?: boolean; date?: string },
   ) {
     const businessId = requireBusiness(user);
     if (query.all) assertAnySection(user, 'professionals');
+    if (query.date !== undefined && !isValidDate(query.date))
+      throw new BadRequestException(INVALID_DATE);
     const professionals = await this.professionalRepository.findBy({
       businessId,
       ...(query.all ? {} : { isActive: true }),
       ...(query.serviceId ? { serviceId: query.serviceId } : {}),
     });
-    return sortByName(professionals).map(toPublicProfessional);
+    const sorted = sortByName(professionals).map(toPublicProfessional);
+    if (!query.date) return sorted;
+    return this.withDayOffice(businessId, sorted, query.date);
+  }
+
+  /** Dónde atiende cada uno ese día: el temporal vigente, o el habitual. */
+  private async withDayOffice(
+    businessId: string,
+    professionals: ReturnType<typeof toPublicProfessional>[],
+    date: string,
+  ) {
+    const [temporaries, offices] = await Promise.all([
+      this.officeAssignments.ofDay(businessId, date),
+      this.dataSource.manager.find(Office, {
+        where: { businessId },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const names = new Map(offices.map((o) => [o.id, o.name]));
+    return professionals.map((p) => {
+      const assignment = temporaries.get(p.id);
+      const officeId = assignment?.officeId ?? p.officeId;
+      return {
+        ...p,
+        dayOffice: officeId
+          ? {
+              id: officeId,
+              name: names.get(officeId) ?? null,
+              temporary: Boolean(assignment),
+              until: assignment?.endDate ?? null,
+            }
+          : null,
+      };
+    });
   }
 
   async findOne(user: AuthenticatedUser, id: string) {
@@ -206,7 +285,7 @@ export class ProfessionalsService {
         dto.serviceId,
       );
       ensureByProfessional(service);
-      this.ensureCanChangeService(professional, service);
+      await this.ensureCanChangeService(professional);
       professional.serviceId = service.id;
     }
 
@@ -221,13 +300,20 @@ export class ProfessionalsService {
     const nextOfficeId =
       dto.officeId === undefined ? professional.officeId : dto.officeId;
     const changesOffice = nextOfficeId !== professional.officeId;
+    let swaps: Move[] = [];
     if (changesOffice && nextOfficeId) {
       const office = await this.officesService.findInBusiness(
         businessId,
         nextOfficeId,
       );
       this.ensureCanMoveToOffice(professional, office);
-      this.planOfficeMove(professional, office);
+      // Un médico que queda inactivo no ocupa puerta: se guarda sin preguntar.
+      if (dto.isActive ?? professional.isActive)
+        swaps = await this.planOfficeMove(
+          professional,
+          nextOfficeId,
+          dto.onConflict,
+        );
     }
     professional.fixedOffice = fixedOfficeAfterEdit({
       current: professional.fixedOffice,
@@ -251,7 +337,150 @@ export class ProfessionalsService {
       { changes: changedFields(before, await this.legible(professional)) },
     );
     if (deactivated) this.afterDeactivated(professional);
+    for (const swap of swaps) {
+      const moved = await this.moveUsual(swap, this.dataSource.manager);
+      await this.recordMove(user, ip, moved);
+    }
     return toPublicProfessional(professional);
+  }
+
+  // --- Consultorio habitual: el "definitivo" de Citas (SPEC-09) ---
+
+  /**
+   * Cambia el consultorio habitual de hoy en adelante, con el cupo decidido
+   * DENTRO de una transacción serializable: dos cambios a la vez no dejan a
+   * tres médicos con pacientes en la misma puerta.
+   */
+  async changeUsualOffice(
+    user: AuthenticatedUser,
+    id: string,
+    dto: UsualOfficeDto,
+    ip: string | null,
+  ) {
+    assertAnySection(user, 'professionals');
+    const businessId = requireBusiness(user);
+    await this.findInBusiness(businessId, id);
+    const office = await this.officeAssignments.officeInUse(
+      businessId,
+      dto.officeId,
+    );
+    const today = await this.officeAssignments.today(businessId);
+    const toCancel = [...new Set(dto.cancelTemporaries ?? [])];
+    if (toCancel.length) {
+      const pending = await this.officeAssignments.pendingOf(
+        businessId,
+        id,
+        today,
+      );
+      const own = new Set(pending.map((a) => a.id));
+      if (toCancel.some((a) => !own.has(a)))
+        throw new BadRequestException(NOT_PENDING);
+    }
+    const patients = await this.officeAssignments.patientsBetween(
+      businessId,
+      today,
+      NO_END,
+    );
+
+    const done = await this.dataSource
+      .transaction('SERIALIZABLE', async (manager) => {
+        const doctors = await this.officeAssignments.doctors(
+          businessId,
+          manager,
+        );
+        const self = doctors.find((d) => d.id === id);
+        if (!self) throw new BadRequestException(INACTIVE);
+        const plan = planUsual({
+          professional: toDoctor(self),
+          officeId: office.id,
+          professionals: doctors.map(toDoctor),
+          patients,
+          onConflict: dto.onConflict,
+        });
+        if (plan.type === 'error') throw new BadRequestException(plan.message);
+        if (plan.type === 'conflict') capacityConflict(plan.conflicts);
+        const moved: Moved[] = [];
+        for (const move of plan.moves)
+          moved.push(await this.moveUsual(move, manager));
+        const closed: Awaited<
+          ReturnType<OfficeAssignmentsService['closeIn']>
+        >[] = [];
+        for (const assignmentId of toCancel)
+          closed.push(
+            await this.officeAssignments.closeIn(manager, {
+              businessId,
+              id: assignmentId,
+              userId: user.id,
+              today,
+            }),
+          );
+        return { name: self.name, moved, closed };
+      })
+      .catch((error: unknown) => {
+        if (isSerializationFailure(error))
+          throw new ConflictException(MOVED_MEANWHILE);
+        throw error;
+      });
+
+    for (const moved of done.moved) await this.recordMove(user, ip, moved);
+    const cancelled = done.closed.filter((c) => c.change !== 'none');
+    for (const c of cancelled)
+      await this.officeAssignments.recordClosed(
+        user,
+        ip,
+        c,
+        'cambio_definitivo',
+      );
+    return {
+      cancelled: cancelled.length,
+      message: moveMessage({
+        professional: done.name,
+        patients: patients[id] ?? 0,
+        office: office.name,
+        service: office.service?.name ?? null,
+        period: 'usual',
+        today,
+        swappedWith: done.moved
+          .filter((m) => m.professional.id !== id)
+          .map((m) => m.professional.name),
+      }),
+    };
+  }
+
+  /**
+   * Escribe el habitual nuevo por el mismo camino que la ficha: mudarse lo
+   * deja con consultorio fijo (la carga no se lo devuelve).
+   */
+  private async moveUsual(move: Move, manager: EntityManager): Promise<Moved> {
+    const professional = await manager.findOneByOrFail(Professional, {
+      id: move.professionalId,
+    });
+    const before = await this.legible(professional);
+    professional.fixedOffice = fixedOfficeAfterEdit({
+      current: professional.fixedOffice,
+      requested: undefined,
+      changesOffice: professional.officeId !== move.officeId,
+      withoutOffice: false,
+    });
+    professional.officeId = move.officeId;
+    await manager.save(professional);
+    return { professional, before };
+  }
+
+  /** Después de confirmar: el apunte nunca dice una mudanza que se deshizo. */
+  private async recordMove(
+    user: AuthenticatedUser,
+    ip: string | null,
+    { professional, before }: Moved,
+  ) {
+    const after = await this.legible(professional);
+    await this.record(
+      user,
+      ip,
+      EVENTS.PROFESIONAL_ACTUALIZADO,
+      professional.name,
+      { changes: changedFields(before, after), origin: 'office_move' },
+    );
   }
 
   /** Un id de otro negocio responde 404: no se delata que existe. */
@@ -417,15 +646,26 @@ export class ProfessionalsService {
   // se activan con módulos posteriores"). Hoy no hay nada que contar. ---
 
   /**
-   * Citas programadas de hoy en adelante (módulo 5) y pacientes sin cerrar
-   * hacia un servicio fuera de uso (módulo 6).
+   * Citas programadas de hoy en adelante (SPEC-09). Los pacientes sin cerrar
+   * hacia un servicio fuera de uso llegan con el módulo 6.
    */
-  private ensureCanChangeService(
+  private async ensureCanChangeService(
     professional: Professional,
-    service: Service,
-  ): void {
-    void professional;
-    void service;
+  ): Promise<void> {
+    const today = await this.officeAssignments.today(professional.businessId);
+    const pending = await this.dataSource.manager.existsBy(Appointment, {
+      businessId: professional.businessId,
+      professionalId: professional.id,
+      status: AppointmentStatus.SCHEDULED,
+      date: MoreThanOrEqual(today),
+    });
+    if (!pending) return;
+    const current = await this.dataSource.manager.findOneBy(Service, {
+      id: professional.serviceId,
+    });
+    throw new BadRequestException(
+      hasAppointments(professional.name, current?.name ?? 'su servicio'),
+    );
   }
 
   /** Consultorio fuera de uso con pacientes sin cerrar hoy (módulo 6). */
@@ -438,12 +678,36 @@ export class ProfessionalsService {
   }
 
   /**
-   * Cupo del consultorio: hasta 2 médicos por puerta y jornada, y solo ocupa
-   * quien tiene citas (módulo 5). Sin citas nadie ocupa: siempre entra.
+   * Cupo del consultorio al editar la ficha (SPEC-09): se PREVÉ antes de
+   * guardar nada, con el médico como queda (activo y con su jornada nueva).
+   * Devuelve a quién más hay que mudar si se eligió intercambiar.
    */
-  private planOfficeMove(professional: Professional, office: Office): void {
-    void professional;
-    void office;
+  private async planOfficeMove(
+    professional: Professional,
+    officeId: string,
+    onConflict: OnConflict | undefined,
+  ): Promise<Move[]> {
+    const businessId = professional.businessId;
+    await this.officeAssignments.officeInUse(businessId, officeId);
+    const today = await this.officeAssignments.today(businessId);
+    const [patients, doctors] = await Promise.all([
+      this.officeAssignments.patientsBetween(businessId, today, NO_END),
+      this.officeAssignments.doctors(businessId),
+    ]);
+    const self = toDoctor(professional);
+    const plan = planUsual({
+      professional: self,
+      officeId,
+      professionals: [
+        ...doctors.filter((d) => d.id !== professional.id).map(toDoctor),
+        self,
+      ],
+      patients,
+      onConflict,
+    });
+    if (plan.type === 'error') throw new BadRequestException(plan.message);
+    if (plan.type === 'conflict') capacityConflict(plan.conflicts);
+    return plan.moves.filter((m) => m.professionalId !== professional.id);
   }
 
   /** Pacientes sin cerrar hoy (módulo 6). */
@@ -483,7 +747,9 @@ export class ProfessionalsService {
   }
 
   /** La ficha como la lee una persona: nombres de servicio y consultorio, no ids. */
-  private async legible(professional: Professional) {
+  private async legible(
+    professional: Professional,
+  ): Promise<LegibleProfessional> {
     const [service, office] = await Promise.all([
       this.dataSource.manager.findOneBy(Service, {
         id: professional.serviceId,
@@ -520,6 +786,12 @@ export class ProfessionalsService {
       detail,
     });
   }
+}
+
+/** Otra transacción serializable tocó lo mismo (Postgres 40001). */
+function isSerializationFailure(error: unknown): boolean {
+  const e = error as { code?: string; driverError?: { code?: string } };
+  return e?.code === '40001' || e?.driverError?.code === '40001';
 }
 
 function ensureByProfessional(service: Service) {

@@ -98,6 +98,20 @@ export function instantOf(date: string, time: string, timeZone: string): Date {
   return new Date(instant);
 }
 
+/** El día AAAA-MM-DD `days` días después (o antes, con negativos). */
+export function addDays(date: string, days: number): string {
+  const instant = new Date(`${date}T12:00:00Z`);
+  instant.setUTCDate(instant.getUTCDate() + days);
+  return instant.toISOString().slice(0, 10);
+}
+
+/** Todos los días de `from` a `to`, ambos incluidos (vacío si `to < from`). */
+export function daysBetween(from: string, to: string): string[] {
+  const days: string[] = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) days.push(day);
+  return days;
+}
+
 /** "13:05" → "1:05 p. m." (`horaEn12` del monolito). */
 export function time12(time: string): string {
   const minutes = toMinutes(time);

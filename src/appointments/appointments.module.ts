@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
+import { OfficeAssignmentsModule } from '../office-assignments/office-assignments.module';
 import { SettingsModule } from '../settings/settings.module';
 import { AppointmentsController } from './appointments.controller';
 import { AppointmentsService } from './appointments.service';
@@ -13,6 +14,7 @@ import { Appointment } from './entities/appointment.entity';
     TypeOrmModule.forFeature([Appointment]),
     AuthModule,
     SettingsModule,
+    OfficeAssignmentsModule,
   ],
   exports: [TypeOrmModule, AppointmentsService],
 })

@@ -12,6 +12,7 @@ import { OfficesModule } from './offices/offices.module';
 import { ProfessionalsModule } from './professionals/professionals.module';
 import { ProgramsModule } from './programs/programs.module';
 import { AppointmentsModule } from './appointments/appointments.module';
+import { OfficeAssignmentsModule } from './office-assignments/office-assignments.module';
 import { SettingsModule } from './settings/settings.module';
 import { SpecialtiesModule } from './specialties/specialties.module';
 
@@ -48,6 +49,7 @@ import { SpecialtiesModule } from './specialties/specialties.module';
     ProgramsModule,
     SpecialtiesModule,
     ProfessionalsModule,
+    OfficeAssignmentsModule,
     SettingsModule,
     AppointmentsModule,
   ],

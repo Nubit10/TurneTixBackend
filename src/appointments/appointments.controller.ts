@@ -52,6 +52,13 @@ export class AppointmentsController {
     return this.appointmentsService.create(user, dto, ip || null);
   }
 
+  /** La parrilla del día (SPEC-09). Cualquier día: es lectura. */
+  @Get('schedule')
+  @RequireSection('appointments', 'agenda')
+  schedule(@GetUser() user: AuthenticatedUser, @Query() query: DayDto) {
+    return this.appointmentsService.schedule(user, query.date);
+  }
+
   /** El documento va en el cuerpo, nunca en la URL. */
   @Post('search')
   @HttpCode(200)

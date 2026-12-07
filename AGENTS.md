@@ -22,16 +22,16 @@ Producto: `PRODUCT.md`. Plan, orden de módulos y decisiones abiertas:
 
 **Fase:** 3 — Migrando. Módulos 1, 2 y 3 (catálogos: SPEC-04, 05 y 06) verificados;
 módulo 4: SPEC-07 (ajustes del negocio) verificada. Módulo 5 partido en
-SPEC-08/09/10; SPEC-08 (citas) verificada.
+SPEC-08/09/10; SPEC-08 (citas) y SPEC-09 (parrilla, temporal y cupo) verificadas.
 **Producto:** definido (`PRODUCT.md`): turnero multi-negocio migrado del monolito.
 **Decisiones globales (resueltas):** rutas nuevas REST en inglés (no se copia
 el contrato del monolito, sí sus reglas), tiempo real por SSE, negocio
 identificado por su cuenta: el personal entra solo con usuario y contraseña
 (`username` único en toda la plataforma, D3 v3); televisores y médicos usarán
 el código del negocio. Glosario obligatorio en `docs/MIGRACION.md`.
-**Siguiente paso:** escribir SPEC-09 (parrilla del día + consultorio temporal y cupo; completa
-`officeOfDay` de `appointments.service.ts` y los ganchos de SPEC-06) y SPEC-10
-(carga diaria y purga). El frontend conecta Citas (SPEC-08, prompt entregado).
+**Siguiente paso:** escribir SPEC-10 (carga diaria del reporte, recalcular la
+jornada habitual, alias de consultorio y purga), última parte del módulo 5. El
+frontend conecta la parrilla y el cambio de consultorio (SPEC-09, prompt entregado).
 **Respuestas:** siempre en español (pedido del dueño, 2026-12-06).
 **Para entrar en local** (`POST /api/auth/login` con `{ username, password }`):
 `admin` → negocio `hospital-chinu` (creado a mano el 2026-12-05 para el
@@ -54,9 +54,19 @@ Postgres en Docker (`DigiTurnoDB`). Túnel para el frontend: `npm run tunel`.
 | [SPEC-06](docs/specs/SPEC-06-profesionales.md) | Catálogo: profesionales | verificada | Módulo 3, parte 3/3. 75/75 en vivo. Ficha y programas/especialidades del médico. Temporal y cupo, con el módulo 5 |
 | [SPEC-07](docs/specs/SPEC-07-ajustes-del-negocio.md) | Ajustes del negocio | verificada | Módulo 4, parte 1. 41/41 en vivo. Sonido, jornadas, cierre automático, nombres de secciones. Televisor, voz y logo, con sus módulos |
 | [SPEC-08](docs/specs/SPEC-08-citas.md) | Citas: agendar, mover, cancelar y buscar | verificada | Módulo 5, parte 1/3. v2, 64/64 en vivo. Parrilla, temporal y cupo en SPEC-09; carga y purga en SPEC-10; llegada con el módulo 6 |
+| [SPEC-09](docs/specs/SPEC-09-parrilla-consultorio-temporal-y-cupo.md) | Parrilla del día, consultorio temporal y cupo | verificada | Módulo 5, parte 2/3. 72/72 en vivo. Parrilla, jornadas de hoy, temporal, definitivo, cupo (409 + `onConflict`), cambio de servicio con citas |
 | [SPEC-11](docs/specs/SPEC-11-fechas-con-zona-horaria.md) | Fechas de registro con zona horaria | verificada | Transversal. 18 columnas `createdAt`/`updatedAt` a `timestamptz`. Número 11: 09 y 10 reservadas para el módulo 5 |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-07** — SPEC-09 escrita, aprobada, implementada y verificada
+  (72/72): `src/office-assignments` (temporal, cupo, aviso), parrilla
+  `GET /appointments/schedule`, `officeOfDay` real en citas, `?date=` y
+  `shifts-today` en profesionales, definitivo serializable, cupo en el `PATCH`
+  de la ficha, cambio de servicio con citas → 400. Regresión SPEC-06/08 limpia
+  (la preparación de SPEC-08 que cambiaba de servicio a un médico con citas va
+  ahora por SQL). Negocios `s09a-*`/`s09b-*` quedan en la base local. Prompt
+  del frontend entregado.
 
 - **2026-12-07** — SPEC-11 (fechas con zona) aprobada, implementada y
   verificada: `docs/sql/SPEC-11-fechas-con-zona.sql` convirtió 18 columnas
@@ -88,10 +98,6 @@ Postgres en Docker (`DigiTurnoDB`). Túnel para el frontend: `npm run tunel`.
   verificada (75/75): `src/professionals`, tablas de unión, `by-professional`;
   servicio/programa/especialidad con médicos ya no se borran. Prompt entregado.
   Leído el módulo 4 del monolito; SPEC-07 (ajustes del negocio) en curso.
-
-- **2026-12-05** — SPEC-04 implementada y verificada: `src/services`,
-  `src/offices` (número de consultorio), `@RequireSection` con varias llaves,
-  helpers `auth/helpers/business-scope.ts` y `section-access.ts`.
 
 ---
 

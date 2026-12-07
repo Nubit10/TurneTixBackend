@@ -44,6 +44,22 @@ function cause({
   return null;
 }
 
+/**
+ * Un consultorio destino de una mudanza tiene que estar en uso: él y su
+ * servicio activos (`motivoDeConsultorioFueraDeUso`).
+ */
+export function whyOfficeOutOfUse(office: {
+  name: string;
+  isActive: boolean;
+  service?: CatalogPiece | null;
+}): string | null {
+  if (!office.isActive)
+    return `El consultorio ${office.name} está desactivado.`;
+  if (office.service && !office.service.isActive)
+    return `El consultorio ${office.name} es de un servicio desactivado.`;
+  return null;
+}
+
 /** Por qué no atiende, para quien lo lee; `null` si atiende. */
 export function whyNotAttending(
   place: ProfessionalInPlace,
