@@ -1,0 +1,165 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import { Professional } from '../../professionals/entities/professional.entity';
+import { Service } from '../../services/entities/service.entity';
+import {
+  AppointmentOrigin,
+  AppointmentStatus,
+} from '../interfaces/appointment-status';
+
+/** Mismo día, paciente, médico y hora: canceladas incluidas (la carga no duplica). */
+export const APPOINTMENT_OF_DAY = 'appointment_of_day';
+/** Un cupo no se entrega dos veces A MANO; el reporte sí apila pacientes. */
+export const APPOINTMENTS_MANUAL_SLOT = 'appointments_manual_slot';
+export const APPOINTMENT_PROFESSIONAL_FK = 'appointments_professional_fk';
+export const APPOINTMENT_SERVICE_FK = 'appointments_service_fk';
+
+/** La cita de un paciente (monolito: `Cita`). Cancelar no la borra. */
+@Entity('appointments')
+@Index(
+  APPOINTMENT_OF_DAY,
+  ['businessId', 'date', 'patientDocument', 'professionalId', 'startsAt'],
+  { unique: true },
+)
+@Index(
+  APPOINTMENTS_MANUAL_SLOT,
+  ['businessId', 'date', 'professionalId', 'startsAt'],
+  {
+    unique: true,
+    where: `"origin" = 'MANUAL' AND "status" <> 'CANCELLED'`,
+  },
+)
+@Index(['businessId', 'date'])
+@Index(['businessId', 'date', 'professionalId'])
+@Index(['businessId', 'patientDocument'])
+@Index(['serviceId'])
+export class Appointment {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column('uuid')
+  businessId: string;
+
+  /** Normalizado al guardar (`normalizeDocument`). */
+  @Column('text')
+  patientDocument: string;
+
+  /** Tal como lo trae el reporte (CC, TI, RC); solo lo llena la carga. */
+  @Column('text', { nullable: true })
+  documentType: string | null;
+
+  @Column('text')
+  patientName: string;
+
+  @Column('uuid')
+  professionalId: string;
+
+  @ManyToOne(() => Professional, { onDelete: 'RESTRICT', nullable: false })
+  @JoinColumn({
+    name: 'professionalId',
+    foreignKeyConstraintName: APPOINTMENT_PROFESSIONAL_FK,
+  })
+  professional?: Professional;
+
+  /** El del médico al agendar o mover. */
+  @Column('uuid')
+  serviceId: string;
+
+  @ManyToOne(() => Service, { onDelete: 'RESTRICT', nullable: false })
+  @JoinColumn({
+    name: 'serviceId',
+    foreignKeyConstraintName: APPOINTMENT_SERVICE_FK,
+  })
+  service?: Service;
+
+  @Column('timestamptz')
+  startsAt: Date;
+
+  /** AAAA-MM-DD en la zona horaria del negocio, calculado al guardar. */
+  @Column('text')
+  date: string;
+
+  @Column({
+    type: 'enum',
+    enum: AppointmentStatus,
+    default: AppointmentStatus.SCHEDULED,
+  })
+  status: AppointmentStatus;
+
+  @Column({
+    type: 'enum',
+    enum: AppointmentOrigin,
+    default: AppointmentOrigin.MANUAL,
+  })
+  origin: AppointmentOrigin;
+
+  /** Procedimiento y código CUPS del reporte (SPEC-10). */
+  @Column('text', { nullable: true })
+  procedure: string | null;
+
+  @Column('text', { nullable: true })
+  cups: string | null;
+
+  @Column('uuid', { nullable: true })
+  createdBy: string | null;
+
+  /** La PRIMERA hora que se le dio al paciente, no la anterior. */
+  @Column('timestamptz', { nullable: true })
+  originalStartsAt: Date | null;
+
+  @Column('int', { default: 0 })
+  rescheduleCount: number;
+
+  @Column('timestamptz', { nullable: true })
+  rescheduledAt: Date | null;
+
+  @Column('uuid', { nullable: true })
+  rescheduledBy: string | null;
+
+  @Column('text', { nullable: true })
+  rescheduleReason: string | null;
+
+  @Column('timestamptz', { nullable: true })
+  cancelledAt: Date | null;
+
+  @Column('uuid', { nullable: true })
+  cancelledBy: string | null;
+
+  @Column('text', { nullable: true })
+  cancelReason: string | null;
+
+  /** El médico con que vino del reporte. Sin FK: es un rastro. */
+  @Column('uuid', { nullable: true })
+  reportProfessionalId: string | null;
+
+  @Column('uuid', { nullable: true })
+  previousProfessionalId: string | null;
+
+  @Column('timestamptz', { nullable: true })
+  reassignedAt: Date | null;
+
+  @Column('uuid', { nullable: true })
+  reassignedBy: string | null;
+
+  @Column('text', { nullable: true })
+  reassignReason: string | null;
+
+  /** La carga de la que entró; la FK llega con SPEC-10. */
+  @Column('uuid', { nullable: true })
+  importId: string | null;
+
+  /** Con zona: sin ella el driver lo lee como hora local y lo corre. */
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt: Date;
+}

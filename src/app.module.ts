@@ -9,6 +9,11 @@ import { SeedModule } from './seed/seed.module';
 import { UsersModule } from './users/users.module';
 import { ServicesModule } from './services/services.module';
 import { OfficesModule } from './offices/offices.module';
+import { ProfessionalsModule } from './professionals/professionals.module';
+import { ProgramsModule } from './programs/programs.module';
+import { AppointmentsModule } from './appointments/appointments.module';
+import { SettingsModule } from './settings/settings.module';
+import { SpecialtiesModule } from './specialties/specialties.module';
 
 @Module({
   imports: [
@@ -40,6 +45,11 @@ import { OfficesModule } from './offices/offices.module';
     SeedModule,
     ServicesModule,
     OfficesModule,
+    ProgramsModule,
+    SpecialtiesModule,
+    ProfessionalsModule,
+    SettingsModule,
+    AppointmentsModule,
   ],
 })
 export class AppModule {}

@@ -1,0 +1,115 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Ip,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { GetUser } from '../auth/decorators/get-user.decorator';
+import { RequireSection } from '../auth/decorators/require-section.decorator';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { SECTION_CHANGE_PROFESSIONAL } from '../auth/interfaces/sections';
+import { AppointmentsService } from './appointments.service';
+import { CancelAppointmentDto } from './dto/cancel-appointment.dto';
+import { ChangeProfessionalDto } from './dto/change-professional.dto';
+import { CreateAppointmentDto } from './dto/create-appointment.dto';
+import { DayDto, ListAppointmentsDto } from './dto/list-appointments.dto';
+import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
+import { SearchAppointmentsDto } from './dto/search-appointments.dto';
+
+/**
+ * Citas (SPEC-08). No hay DELETE: cancelar conserva la fila con quién,
+ * cuándo y por qué. Nombre y documento del paciente solo viajan aquí, con
+ * sesión.
+ */
+@ApiTags('Appointments')
+@Controller('appointments')
+export class AppointmentsController {
+  constructor(private readonly appointmentsService: AppointmentsService) {}
+
+  @Get()
+  @RequireSection('appointments', 'agenda')
+  findAll(
+    @GetUser() user: AuthenticatedUser,
+    @Query() query: ListAppointmentsDto,
+  ) {
+    return this.appointmentsService.findAll(user, query);
+  }
+
+  @Post()
+  @RequireSection('appointments', 'agenda')
+  create(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: CreateAppointmentDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.create(user, dto, ip || null);
+  }
+
+  /** El documento va en el cuerpo, nunca en la URL. */
+  @Post('search')
+  @HttpCode(200)
+  @RequireSection('arrivals', 'appointments')
+  search(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: SearchAppointmentsDto,
+  ) {
+    return this.appointmentsService.search(user, dto.document);
+  }
+
+  /** La llave de acción, y además Citas o Agenda (en el service). */
+  @Get('target-professionals')
+  @RequireSection(SECTION_CHANGE_PROFESSIONAL)
+  targetProfessionals(
+    @GetUser() user: AuthenticatedUser,
+    @Query() query: DayDto,
+  ) {
+    return this.appointmentsService.targetProfessionals(user, query.date);
+  }
+
+  @Patch(':id/reschedule')
+  @RequireSection('appointments', 'agenda')
+  reschedule(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RescheduleAppointmentDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.reschedule(user, id, dto, ip || null);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @RequireSection('appointments', 'agenda')
+  cancel(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelAppointmentDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.cancel(user, id, dto, ip || null);
+  }
+
+  @Post(':id/change-professional')
+  @HttpCode(200)
+  @RequireSection(SECTION_CHANGE_PROFESSIONAL)
+  changeProfessional(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ChangeProfessionalDto,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.changeProfessional(
+      user,
+      id,
+      dto,
+      ip || null,
+    );
+  }
+}

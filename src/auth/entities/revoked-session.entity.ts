@@ -22,6 +22,6 @@ export class RevokedSession {
   @Column('timestamptz')
   expiresAt: Date;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

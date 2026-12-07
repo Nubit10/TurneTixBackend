@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { SettingsService } from '../settings/settings.service';
 import { DataSource, Repository } from 'typeorm';
 import { User } from '../auth/entities/user.entity';
 import { hashPassword } from '../auth/helpers/passwords';
@@ -75,6 +76,8 @@ export class BusinessesService {
             sections: null,
           }),
         );
+        // Nace con sus ajustes de partida (SPEC-07), en la misma transacción.
+        await SettingsService.createFor(manager, business);
         return { ...business, admin: toPublicUser(admin) };
       });
     } catch (error) {

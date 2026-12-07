@@ -33,9 +33,9 @@ Cada uno depende de los anteriores.
 | --- | --- | --- | --- | --- | --- |
 | 1 | **Negocios y cuentas** (multi-negocio, login por usuario, roles, secciones, sesiones revocadas) | `lib/usuarios`, `lib/permissions`, `lib/auth*`, `app/api/usuarios`, `app/api/cuenta` | `usuarios`, `sesiones_revocadas` + nueva `negocios` | SPEC-02 | ✅ verificada |
 | 2 | **Auditoría y seguridad** (registro de eventos, limitador de intentos, cifrado/huellas) | `lib/seguridad` | `eventos_seguridad` | SPEC-03 | ✅ verificada |
-| 3 | **Catálogos** (servicios, consultorios, profesionales, programas, especialidades, alias, consultorio temporal/habitual) | `lib/turnos/reglas-catalogo*`, `lib/programas`, `lib/especialidades`, `lib/catalogo-del-medico`, `app/api/turnos/{servicios,modulos,profesionales,programas,especialidades,consultorio-temporal}` | `servicios`, `modulos`, `alias_consultorio`, `profesionales`, `programas`, `especialidades`, `profesionales_*`, `asignaciones_temporales_consultorio` | SPEC-04 (servicios y consultorios), SPEC-05 (programas y especialidades), SPEC-06 (profesionales) | SPEC-04 ✅ verificada · SPEC-05 y 06 pendientes |
-| 4 | **Configuración del negocio** (ajustes, jornadas, reglas de cierre, marca/logo, fondos, nombres de secciones) | `lib/turnos/configuracion*`, `lib/marca`, `lib/fondos`, `app/api/turnos/{configuracion,reglas-de-cierre}`, `app/api/marca`, `app/api/fondos` | `configuracion`, `reglas_cierre_turnos` | — | pendiente |
-| 5 | **Agenda y citas** (CRUD, carga diaria XML/Excel, llegada/admisiones, cambio de profesional, purga) | `lib/citas`, `app/api/turnos/citas/*`, `app/api/turnos/agenda/*` | `citas`, `cargas_citas` | — | pendiente |
+| 3 | **Catálogos** (servicios, consultorios, profesionales, programas, especialidades, alias, consultorio temporal/habitual) | `lib/turnos/reglas-catalogo*`, `lib/programas`, `lib/especialidades`, `lib/catalogo-del-medico`, `app/api/turnos/{servicios,modulos,profesionales,programas,especialidades,consultorio-temporal}` | `servicios`, `modulos`, `alias_consultorio`, `profesionales`, `programas`, `especialidades`, `profesionales_*`, `asignaciones_temporales_consultorio` | SPEC-04 (servicios y consultorios), SPEC-05 (programas y especialidades), SPEC-06 (profesionales) | SPEC-04, 05 y 06 ✅ verificadas · consultorio temporal y cupo pasan al módulo 5 |
+| 4 | **Configuración del negocio** (ajustes, jornadas, reglas de cierre, marca/logo, fondos, nombres de secciones) | `lib/turnos/configuracion*`, `lib/marca`, `lib/fondos`, `app/api/turnos/{configuracion,reglas-de-cierre}`, `app/api/marca`, `app/api/fondos` | `configuracion`, `reglas_cierre_turnos` | SPEC-07 (ajustes: sonido, jornadas, cierre, nombres de secciones) | SPEC-07 ✅ verificada · fondo, cartelera y voz con módulos 9–10; logo y galería, spec propia |
+| 5 | **Agenda y citas** (CRUD, carga diaria XML/Excel, llegada/admisiones, cambio de profesional, purga) | `lib/citas`, `app/api/turnos/citas/*`, `app/api/turnos/agenda/*` | `citas`, `cargas_citas` | SPEC-08 (citas a mano), SPEC-09 (parrilla del día + consultorio temporal y cupo), SPEC-10 (carga diaria y purga) | SPEC-08 ✅ verificada · SPEC-09 y 10 pendientes · la llegada pasa al módulo 6 |
 | 6 | **Turnos** (generación al llegar, fila por médico, llamar, rellamar, atendido, ausente, cierre automático y fin de jornada) | `lib/turnos/reglas-{fila,llamado,cierre,recuperacion}*`, `barrido-fin-de-jornada`, `app/api/turnos/*` | `turnos`, `llamados_anteriores_rellamado` | — | pendiente |
 | 7 | **Consultorio del médico** (entrada con PIN de 6 dígitos, sesión del médico, actividad, llamar desde su consultorio) | `lib/consultorio`, `app/api/consultorio/*`, `app/api/medico`, `app/api/profesionales/*/pin` | `pines_profesional`, `accesos_profesional` | — | pendiente |
 | 8 | **Tiempo real** (canales en vivo para consultorio, panel y televisores) | `lib/realtime` (SSE en proceso) | — | — | pendiente |
@@ -44,6 +44,11 @@ Cada uno depende de los anteriores.
 
 Notas del módulo 3: alias de consultorio van con el módulo 5 (los crea la
 carga de citas); unificar consultorios y ocupación de hoy, después del módulo 6.
+El **consultorio temporal** (`asignaciones_temporales_consultorio`), el cambio
+definitivo con **cupo** (hasta 2 médicos por puerta y jornada, 409 con
+`onConflict: swap | continue`), `GET /professionals?date=` y las jornadas de hoy
+se apoyan en las citas de cada médico: van en una spec propia con el módulo 5
+(decisión del dueño al aprobar SPEC-06, 2026-12-06).
 
 Fuera de la migración por ahora (ver `PRODUCT.md`): histórico, estadísticas,
 reportes, ventanilla del operador, demostración y simulación.
@@ -79,6 +84,10 @@ Código, tablas y rutas en inglés; textos para el usuario en español. Usa
 | Clave externa (nombre en el reporte del hospital) | `externalKey` | |
 | Módulo / consultorio | `Office` | `/offices`, `offices` |
 | Profesional / médico | `Professional` | `/professionals`, `professionals` |
+| Jornada MANANA / TARDE / COMPLETA | `Shift.MORNING` / `Shift.AFTERNOON` / `Shift.FULL_DAY` | |
+| Jornada fija ("Siempre día completo") | `fixedShift` | |
+| Consultorio fijo | `fixedOffice` | |
+| Programas / especialidades del médico | `ProfessionalProgram` / `ProfessionalSpecialty` | `professional_programs`, `professional_specialties` |
 | Programa | `Program` | `/programs` |
 | Especialidad | `Specialty` | `/specialties` |
 | Cita | `Appointment` | `/appointments` |

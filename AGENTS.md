@@ -20,16 +20,19 @@ Producto: `PRODUCT.md`. Plan, orden de módulos y decisiones abiertas:
 
 > Única fuente de verdad del avance. Se actualiza al cerrar cada sesión.
 
-**Fase:** 3 — Migrando. Módulos 1 y 2 verificados; módulo 3: SPEC-04 verificada.
+**Fase:** 3 — Migrando. Módulos 1, 2 y 3 (catálogos: SPEC-04, 05 y 06) verificados;
+módulo 4: SPEC-07 (ajustes del negocio) verificada. Módulo 5 partido en
+SPEC-08/09/10; SPEC-08 (citas) verificada.
 **Producto:** definido (`PRODUCT.md`): turnero multi-negocio migrado del monolito.
 **Decisiones globales (resueltas):** rutas nuevas REST en inglés (no se copia
 el contrato del monolito, sí sus reglas), tiempo real por SSE, negocio
 identificado por su cuenta: el personal entra solo con usuario y contraseña
 (`username` único en toda la plataforma, D3 v3); televisores y médicos usarán
 el código del negocio. Glosario obligatorio en `docs/MIGRACION.md`.
-**Siguiente paso:** que el frontend conecte Servicios y Consultorios (SPEC-04,
-verificada) y escribir SPEC-05 (programas y especialidades). Luego SPEC-06
-(profesionales).
+**Siguiente paso:** escribir SPEC-09 (parrilla del día + consultorio temporal y cupo; completa
+`officeOfDay` de `appointments.service.ts` y los ganchos de SPEC-06) y SPEC-10
+(carga diaria y purga). El frontend conecta Citas (SPEC-08, prompt entregado).
+**Respuestas:** siempre en español (pedido del dueño, 2026-12-06).
 **Para entrar en local** (`POST /api/auth/login` con `{ username, password }`):
 `admin` → negocio `hospital-chinu` (creado a mano el 2026-12-05 para el
 frontend); `admin.prueba` → negocio `prueba` (del seed); los dos con la
@@ -47,29 +50,48 @@ Postgres en Docker (`DigiTurnoDB`). Túnel para el frontend: `npm run tunel`.
 | [SPEC-02](docs/specs/SPEC-02-negocios-y-cuentas.md) | Negocios y cuentas (multi-negocio, login por usuario, roles, secciones) | verificada | v3: login solo usuario + contraseña, `username` único global. 38/38 comprobaciones. Ver "Resultado" |
 | [SPEC-03](docs/specs/SPEC-03-auditoria-y-seguridad.md) | Auditoría y seguridad (registro de eventos, frenos, cifrado) | verificada | Módulo 2. 23 unitarias + 7 en vivo. El frontend solo ve 429 con `Retry-After` |
 | [SPEC-04](docs/specs/SPEC-04-servicios-y-consultorios.md) | Catálogo: servicios y consultorios | verificada | Módulo 3, parte 1/3. 24/24 en vivo. Reglas que dependen de turnos/citas/profesionales quedan como métodos con nombre |
+| [SPEC-05](docs/specs/SPEC-05-programas-y-especialidades.md) | Catálogo: programas y especialidades | verificada | Módulo 3, parte 2/3. 63/63 en vivo. Solo el catálogo; asignarlos al médico va en SPEC-06 |
+| [SPEC-06](docs/specs/SPEC-06-profesionales.md) | Catálogo: profesionales | verificada | Módulo 3, parte 3/3. 75/75 en vivo. Ficha y programas/especialidades del médico. Temporal y cupo, con el módulo 5 |
+| [SPEC-07](docs/specs/SPEC-07-ajustes-del-negocio.md) | Ajustes del negocio | verificada | Módulo 4, parte 1. 41/41 en vivo. Sonido, jornadas, cierre automático, nombres de secciones. Televisor, voz y logo, con sus módulos |
+| [SPEC-08](docs/specs/SPEC-08-citas.md) | Citas: agendar, mover, cancelar y buscar | verificada | Módulo 5, parte 1/3. v2, 64/64 en vivo. Parrilla, temporal y cupo en SPEC-09; carga y purga en SPEC-10; llegada con el módulo 6 |
+| [SPEC-11](docs/specs/SPEC-11-fechas-con-zona-horaria.md) | Fechas de registro con zona horaria | verificada | Transversal. 18 columnas `createdAt`/`updatedAt` a `timestamptz`. Número 11: 09 y 10 reservadas para el módulo 5 |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-07** — SPEC-11 (fechas con zona) aprobada, implementada y
+  verificada: `docs/sql/SPEC-11-fechas-con-zona.sql` convirtió 18 columnas
+  `createdAt`/`updatedAt` a `timestamptz` conservando cada fecha (respaldo
+  previo con `pg_dump`); las 11 entidades con `type: 'timestamptz'`; patrón
+  nuevo en "Cómo se escribe el código". Regresión SPEC-05 a 08 limpia.
+
+- **2026-12-06** — SPEC-08 (citas) aprobada (`date` + `time` locales),
+  implementada y verificada (64/64): `src/appointments` (índice único del día
+  e índice parcial del cupo manual), reactivar la cancelada, cambio de
+  profesional con su llave, búsqueda por documento normalizado; un servicio
+  con citas no se borra ni pasa a ventanilla. Prompt del frontend entregado.
+  Visto al verificar: `createdAt`/`updatedAt` sin zona se leen corridas 5 h;
+  SPEC-11 escrita en borrador para corregirlo.
+
+- **2026-12-06** — SPEC-07 (ajustes del negocio) aprobada, implementada y
+  verificada (41/41): `src/settings` (`business_settings`, una fila por
+  negocio creada con él), `version` + 409, cierre automático, nombres de
+  secciones, volumen para quien solo tiene `display`. Prompt del frontend
+  entregado. Logo/galería, televisor y voz quedan para sus módulos.
+  Leído el módulo 5; partido en SPEC-08 (citas), 09 (parrilla, temporal y
+  cupo) y 10 (carga y purga). SPEC-08 escrita en borrador.
+
+- **2026-12-06** — SPEC-05 escrita, aprobada, implementada y verificada
+  (63/63): `src/programs`, `src/specialties`, helper `common/helpers/catalog-name.ts`;
+  borrar un servicio con programas/especialidades → 400. Prompt del frontend
+  entregado. Al verificar cada spec, siempre se entrega ese prompt.
+  Después: SPEC-06 (profesionales) escrita, aprobada, implementada y
+  verificada (75/75): `src/professionals`, tablas de unión, `by-professional`;
+  servicio/programa/especialidad con médicos ya no se borran. Prompt entregado.
+  Leído el módulo 4 del monolito; SPEC-07 (ajustes del negocio) en curso.
 
 - **2026-12-05** — SPEC-04 implementada y verificada: `src/services`,
   `src/offices` (número de consultorio), `@RequireSection` con varias llaves,
   helpers `auth/helpers/business-scope.ts` y `section-access.ts`.
-
-- **2026-12-05** — Leído el catálogo del monolito. Módulo 3 partido en tres
-  specs; SPEC-04 (servicios y consultorios) en borrador, con la tabla de reglas
-  que se activan cuando existan turnos, citas, profesionales y televisores.
-
-- **2026-12-05** — SPEC-03 aprobada, implementada y verificada: `src/security`
-  (registro de eventos con lista blanca, limitador común, freno general por IP
-  y por persona con 429 + `Retry-After`, consultas pesadas, `TRUST_PROXY`,
-  cifrado). Cuentas y login ya dejan sus apuntes. Pruebas: `npm test`.
-
-- **2026-12-05** — El frontend ya inicia sesión contra el backend por ngrok.
-  Leído `lib/seguridad`; SPEC-03 (módulo 2) en borrador. Acordado: cada
-  módulo se conecta con el frontend al verificarse (paso 5 de "Cómo se migra").
-
-- **2026-12-05** — SPEC-02 v3 aprobada, implementada y verificada (38/38): el
-  login ya no lleva `businessCode`; `username` único en toda la plataforma; el
-  admin del seed pasa a `admin.prueba` (base local migrada a mano).
 
 ---
 
@@ -193,6 +215,11 @@ Generar siempre con el CLI: `nest g resource <nombre> --no-spec` (o
 - **IDs**: `@PrimaryGeneratedColumn('uuid')` y `@Param('id', ParseUUIDPipe)`.
 - **Entidades**: `@Entity('<plural_snake>')`, `@CreateDateColumn`,
   `@UpdateDateColumn`, columnas sensibles con `select: false` (password).
+- **Fechas siempre con zona** (SPEC-11): toda columna de fecha y hora es
+  `timestamptz`, también `@CreateDateColumn({ type: 'timestamptz' })` y
+  `@UpdateDateColumn({ type: 'timestamptz' })`. Sin zona, el driver las lee
+  corridas. Cambiar el tipo de una columna con datos: primero el SQL
+  (`ALTER … USING`), después la entidad; con `synchronize`, al revés se pierden.
 - **Enums** de estado en `<dominio>/interfaces/<x>-status.ts` y en la columna
   `type: 'enum'`.
 - **Auth**: `@Auth(UserRole.SUPER_ADMIN, …)` (por rol) o
