@@ -1,3 +1,4 @@
+import { ScreenGroupProgram } from '../screen-groups/entities/screen-group-program.entity';
 import {
   BadRequestException,
   Injectable,
@@ -35,6 +36,9 @@ const nameTaken = (name: string) =>
   `Ya existe un programa llamado "${sanitizeName(name)}" en este servicio.`;
 
 /** Catálogo de programas de cada servicio (SPEC-05). */
+
+const USED_BY_SCREEN =
+  'Este programa no se puede borrar porque lo usa un televisor.';
 @Injectable()
 export class ProgramsService {
   private readonly logger = new Logger(ProgramsService.name);
@@ -113,7 +117,7 @@ export class ProgramsService {
     const businessId = requireBusiness(user);
     // El nombre se lee antes de borrar, para que el apunte lo tenga.
     const program = await this.findInBusiness(businessId, id);
-    this.ensureCanBeDeleted(program);
+    await this.ensureCanBeDeleted(program);
 
     // Los médicos se cuentan en la misma transacción que el borrado; la FK
     // RESTRICT es el respaldo si alguien se lo asigna entre medias.
@@ -139,15 +143,20 @@ export class ProgramsService {
     return program;
   }
 
-  // --- Reglas que completan módulos posteriores (SPEC-05, tabla "Reglas que
-  // se activan con módulos posteriores"). Hoy no hay nada que contar. ---
+  // --- Reglas que completan módulos posteriores (SPEC-05): los grupos de TV
+  // (SPEC-21). ---
 
   /**
    * Televisores que lo cubren (módulo 9: "…porque lo usa un televisor.").
    * Los médicos (SPEC-06) se cuentan en `remove`, dentro de la transacción.
    */
-  private ensureCanBeDeleted(program: Program): void {
-    void program;
+  private async ensureCanBeDeleted(program: Program): Promise<void> {
+    if (
+      await this.programRepository.manager.existsBy(ScreenGroupProgram, {
+        programId: program.id,
+      })
+    )
+      throw new BadRequestException(USED_BY_SCREEN);
   }
 
   // ---

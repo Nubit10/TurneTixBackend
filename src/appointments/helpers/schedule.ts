@@ -1,9 +1,11 @@
 /**
- * La parrilla del día (`horarioDelDia` del monolito): una columna por médico,
- * una fila por franja, y lo que no cae en ninguna celda en "fuera de horario"
- * en vez de perderse. Puro: recibe las citas y los médicos ya leídos.
+ * La agenda del día en tarjetas (SPEC-12; antes la parrilla en celdas de
+ * SPEC-09, y `agenda-del-dia.ts` del monolito): una tarjeta por médico con
+ * sus citas de la jornada, filtradas por un solo buscador. Puro: recibe los
+ * médicos y las citas ya leídos.
  */
 import { Shift } from '../../professionals/interfaces/shift';
+import { AppointmentStatus } from '../interfaces/appointment-status';
 import { toMinutes } from '../../settings/helpers/shifts';
 import {
   Block,
@@ -12,6 +14,7 @@ import {
   shiftFromTimes,
   worksInBlock,
 } from './booking-shift';
+import { normalizeDocument } from './patient-document';
 
 const BLOCK_LABEL: Record<Block, string> = {
   [Shift.MORNING]: 'Jornada de la mañana',
@@ -43,32 +46,49 @@ export interface ScheduleDoctor {
   service: string;
   officeId: string | null;
   office: string | null;
+  officeServiceId: string | null;
   officeService: string | null;
+  /** El número del consultorio del día (`effectiveNumber`). */
   officeNumber: number | null;
   temporary: boolean;
 }
 
+/** Una cita viva del día de un médico que atiende; `value` es lo que se muestra. */
 export interface ScheduleItem<T> {
   professionalId: string;
   time: string;
+  patientName: string;
+  patientDocument: string;
+  status: AppointmentStatus;
   value: T;
 }
 
-export interface ScheduleColumn extends Omit<
-  ScheduleDoctor,
-  'shift' | 'officeNumber'
-> {
-  appointments: number;
+export type MatchedBy = 'professional' | 'office' | 'patient' | null;
+
+export interface AgendaCard<T> extends Omit<ScheduleDoctor, 'shift'> {
+  matchedBy: MatchedBy;
+  attended: number;
+  /** Todas las de la tarjeta con el filtro, en orden; la página se corta fuera. */
+  items: T[];
 }
 
-export interface ScheduleBlock<T> {
+export interface AgendaFilter {
   shift: Block;
-  label: string;
-  from: string;
-  to: string;
-  rows: { time: string; bookable: boolean }[];
-  columns: ScheduleColumn[];
-  cells: Record<string, T[]>;
+  q?: string;
+  serviceId?: string;
+}
+
+export interface Agenda<T> {
+  summary: { appointments: number; attended: number; professionals: number };
+  shifts: {
+    shift: Block;
+    label: string;
+    from: string;
+    to: string;
+    appointments: number;
+    slots: string[];
+  }[];
+  cards: AgendaCard<T>[];
 }
 
 /** Servicio, número de consultorio del día (sin número al final) y nombre. */
@@ -81,27 +101,73 @@ export function compareDoctors(a: ScheduleDoctor, b: ScheduleDoctor): number {
   return a.name.localeCompare(b.name, 'es');
 }
 
+/** Sin mayúsculas, tildes ni espacios de más: como lo escribe el operador. */
+export function searchText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLocaleLowerCase('es')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** "cons 3", "cons 03", "consultorio 3" o "3" → 3. */
+const OFFICE_NUMBER = /^(?:cons\w*\.?\s*)?0*(\d+)$/;
+
+/** Por qué sale la tarjeta entera: el texto es del médico o de su consultorio. */
+export function doctorMatch(
+  doctor: Pick<ScheduleDoctor, 'name' | 'office' | 'officeNumber'>,
+  q: string,
+): 'professional' | 'office' | null {
+  if (searchText(doctor.name).includes(q)) return 'professional';
+  if (doctor.office === null) return null;
+  if (searchText(doctor.office).includes(q)) return 'office';
+  const number = OFFICE_NUMBER.exec(q);
+  if (number && doctor.officeNumber === Number(number[1])) return 'office';
+  return null;
+}
+
+/** El texto está en el nombre, o sus dígitos (al menos 3) en el documento. */
+export function patientMatch(
+  item: Pick<ScheduleItem<unknown>, 'patientName' | 'patientDocument'>,
+  q: string,
+): boolean {
+  if (searchText(item.patientName).includes(q)) return true;
+  const digits = normalizeDocument(q);
+  return digits.length >= 3 && item.patientDocument.includes(digits);
+}
+
+/** El servicio de la ficha o el del consultorio donde atiende ese día. */
+const ofService = (doctor: ScheduleDoctor, serviceId?: string) =>
+  !serviceId ||
+  doctor.serviceId === serviceId ||
+  doctor.officeServiceId === serviceId;
+
+const byTimeThenName = <T>(a: ScheduleItem<T>, b: ScheduleItem<T>) =>
+  a.time.localeCompare(b.time) ||
+  a.patientName.localeCompare(b.patientName, 'es');
+
 /**
- * `doctors`: solo los que atienden ese día y son de servicios por profesional.
- * `items`: las citas vivas del día de los médicos que atienden.
+ * `doctors`: los que atienden ese día y son de servicios por profesional.
+ * `items`: las citas vivas (no canceladas) del día de esos médicos.
  */
-export function buildSchedule<T>(input: {
+export function buildAgenda<T>(input: {
   hours: BusinessHours;
   appointmentMinutes: number;
   doctors: readonly ScheduleDoctor[];
   items: readonly ScheduleItem<T>[];
-}): { blocks: ScheduleBlock<T>[]; outsideHours: T[] } {
-  const { hours, appointmentMinutes } = input;
-  const doctors = [...input.doctors].sort(compareDoctors);
-  const ids = new Set(doctors.map((d) => d.professionalId));
-  // Todas: la cita de un médico sin columna (p. ej. su servicio pasó a
-  // ventanilla) no se pierde, va a "fuera de horario".
-  const items = [...input.items].sort((a, b) => a.time.localeCompare(b.time));
+  filter: AgendaFilter;
+}): Agenda<T> {
+  const { hours, filter } = input;
+  const q = searchText(filter.q ?? '');
+  const doctors = input.doctors
+    .filter((d) => ofService(d, filter.serviceId))
+    .sort(compareDoctors);
 
-  // La jornada de HOY de cada médico, por las horas de sus citas: decide de
-  // qué lado cae una cita del almuerzo.
+  // La jornada de HOY de cada médico, por las horas de TODAS sus citas:
+  // decide de qué lado cae una cita del almuerzo (como la parrilla).
   const timesOf = new Map<string, string[]>();
-  for (const item of items)
+  for (const item of input.items)
     timesOf.set(item.professionalId, [
       ...(timesOf.get(item.professionalId) ?? []),
       item.time,
@@ -115,8 +181,47 @@ export function buildSchedule<T>(input: {
       hours,
       shiftOfDay.get(item.professionalId) ?? null,
     );
+  const itemsOf = new Map<string, ScheduleItem<T>[]>();
+  for (const item of [...input.items].sort(byTimeThenName))
+    itemsOf.set(item.professionalId, [
+      ...(itemsOf.get(item.professionalId) ?? []),
+      item,
+    ]);
 
-  const placed = new Set<ScheduleItem<T>>();
+  const cardsOf = (block: Block): AgendaCard<T>[] =>
+    doctors.flatMap((doctor) => {
+      const ofBlock = (itemsOf.get(doctor.professionalId) ?? []).filter(
+        (item) => blockOf(item) === block,
+      );
+      let matchedBy: MatchedBy = null;
+      let shown = ofBlock;
+      if (q) {
+        matchedBy = doctorMatch(doctor, q);
+        if (!matchedBy) {
+          shown = ofBlock.filter((item) => patientMatch(item, q));
+          if (shown.length > 0) matchedBy = 'patient';
+        }
+      }
+      // Sin citas solo sale si se le buscó a él y trabaja esa jornada.
+      const keep =
+        shown.length > 0 ||
+        ((matchedBy === 'professional' || matchedBy === 'office') &&
+          worksInBlock(doctor.shift, block));
+      if (!keep) return [];
+      const { shift: _ficha, ...rest } = doctor;
+      void _ficha;
+      return [
+        {
+          ...rest,
+          matchedBy,
+          attended: shown.filter(
+            (item) => item.status === AppointmentStatus.ATTENDED,
+          ).length,
+          items: shown.map((item) => item.value),
+        },
+      ];
+    });
+
   const definitions: { shift: Block; from: string; to: string }[] = [
     { shift: Shift.MORNING, from: hours.morningStart, to: hours.morningEnd },
     {
@@ -125,53 +230,39 @@ export function buildSchedule<T>(input: {
       to: hours.afternoonEnd,
     },
   ];
-
-  const blocks = definitions.map(({ shift, from, to }) => {
-    const slots = new Set(slotsOf(from, to, appointmentMinutes));
-    const ofBlock = items.filter(
-      (item) => ids.has(item.professionalId) && blockOf(item) === shift,
-    );
-    const withPatients = new Set(ofBlock.map((item) => item.professionalId));
-    const columnsOf = doctors.filter(
-      (d) => worksInBlock(d.shift, shift) || withPatients.has(d.professionalId),
-    );
-
-    const times = new Set(slots);
-    const cells: Record<string, T[]> = {};
-    const count = new Map<string, number>();
-    for (const item of ofBlock) {
-      times.add(item.time);
-      // Dos pacientes a la misma hora con el mismo médico caben los dos.
-      (cells[`${item.professionalId}|${item.time}`] ??= []).push(item.value);
-      count.set(item.professionalId, (count.get(item.professionalId) ?? 0) + 1);
-      placed.add(item);
-    }
-
+  let cards: AgendaCard<T>[] = [];
+  const shifts = definitions.map(({ shift, from, to }) => {
+    const ofShift = cardsOf(shift);
+    if (shift === filter.shift) cards = ofShift;
     return {
       shift,
       label: BLOCK_LABEL[shift],
       from,
       to,
-      rows: [...times]
-        .sort((a, b) => a.localeCompare(b))
-        .map((time) => ({ time, bookable: slots.has(time) })),
-      columns: columnsOf.map((d) => ({
-        professionalId: d.professionalId,
-        name: d.name,
-        serviceId: d.serviceId,
-        service: d.service,
-        officeId: d.officeId,
-        office: d.office,
-        officeService: d.officeService,
-        temporary: d.temporary,
-        appointments: count.get(d.professionalId) ?? 0,
-      })),
-      cells,
+      appointments: ofShift.reduce((n, c) => n + c.items.length, 0),
+      slots: slotsOf(from, to, input.appointmentMinutes),
     };
   });
 
   return {
-    blocks,
-    outsideHours: items.filter((i) => !placed.has(i)).map((i) => i.value),
+    summary: {
+      appointments: cards.reduce((n, c) => n + c.items.length, 0),
+      attended: cards.reduce((n, c) => n + c.attended, 0),
+      professionals: cards.filter((c) => c.items.length > 0).length,
+    },
+    shifts,
+    cards,
+  };
+}
+
+/** Un trozo de la lista: `hasMore` si quedan citas después. */
+export function pageOf<T>(
+  items: readonly T[],
+  offset: number,
+  limit: number,
+): { items: T[]; hasMore: boolean } {
+  return {
+    items: items.slice(offset, offset + limit),
+    hasMore: offset + limit < items.length,
   };
 }

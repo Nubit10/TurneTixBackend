@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { OfficeAssignmentsModule } from '../office-assignments/office-assignments.module';
 import { SettingsModule } from '../settings/settings.module';
+import { TicketsModule } from '../tickets/tickets.module';
 import { AppointmentsController } from './appointments.controller';
 import { AppointmentsService } from './appointments.service';
 import { Appointment } from './entities/appointment.entity';
@@ -15,6 +16,7 @@ import { Appointment } from './entities/appointment.entity';
     AuthModule,
     SettingsModule,
     OfficeAssignmentsModule,
+    TicketsModule,
   ],
   exports: [TypeOrmModule, AppointmentsService],
 })

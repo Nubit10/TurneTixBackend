@@ -4,8 +4,8 @@ import { UserRole } from './user-role';
  * Catálogo de secciones y llaves de acción. Portado de
  * `lib/permissions/rutas.ts` del monolito: mismas secciones vigentes, con
  * llaves estables en inglés en vez de hrefs. Las retiradas allá (histórico,
- * estadísticas, ventanilla) y las fuera de la migración (reportes, historial,
- * simulación) no están: sin estar aquí, nadie las puede ver.
+ * estadísticas, ventanilla) y las fuera de la migración (simulación) no están:
+ * sin estar aquí, nadie las puede ver. Reportes e historial, SPEC-27.
  */
 export interface Section {
   key: string;
@@ -59,6 +59,19 @@ export const SECTIONS: Section[] = [
     key: 'users',
     label: 'Usuarios',
     group: 'Administración',
+    role: UserRole.ADMIN,
+  },
+  // SPEC-27: solo consulta de días anteriores.
+  {
+    key: 'reports',
+    label: 'Reportes',
+    group: 'Informes y registros',
+    role: UserRole.ADMIN,
+  },
+  {
+    key: 'history',
+    label: 'Historial de turnos',
+    group: 'Informes y registros',
     role: UserRole.ADMIN,
   },
   {

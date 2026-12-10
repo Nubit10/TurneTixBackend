@@ -1,3 +1,4 @@
+import { AnnounceSettingsChanged } from '../realtime/decorators/announce-settings-changed.decorator';
 import {
   Body,
   Controller,
@@ -35,6 +36,7 @@ export class ServicesController {
   }
 
   @Post()
+  @AnnounceSettingsChanged()
   @RequireSection('services')
   create(
     @GetUser() user: AuthenticatedUser,
@@ -45,6 +47,7 @@ export class ServicesController {
   }
 
   @Patch(':id')
+  @AnnounceSettingsChanged()
   @RequireSection('services')
   update(
     @GetUser() user: AuthenticatedUser,
@@ -56,6 +59,7 @@ export class ServicesController {
   }
 
   @Delete(':id')
+  @AnnounceSettingsChanged()
   @RequireSection('services')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(

@@ -1,3 +1,5 @@
+import { RealtimeService } from '../realtime/realtime.service';
+import { revokeSessionsOf } from '../doctor-access/pins.service';
 import {
   BadRequestException,
   ConflictException,
@@ -164,6 +166,7 @@ export class ProfessionalsService {
     private readonly officesService: OfficesService,
     private readonly securityEvents: SecurityEventsService,
     private readonly officeAssignments: OfficeAssignmentsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   // --- Ficha ---
@@ -336,7 +339,7 @@ export class ProfessionalsService {
       professional.name,
       { changes: changedFields(before, await this.legible(professional)) },
     );
-    if (deactivated) this.afterDeactivated(professional);
+    if (deactivated) await this.afterDeactivated(professional);
     for (const swap of swaps) {
       const moved = await this.moveUsual(swap, this.dataSource.manager);
       await this.recordMove(user, ip, moved);
@@ -423,6 +426,11 @@ export class ProfessionalsService {
       });
 
     for (const moved of done.moved) await this.recordMove(user, ip, moved);
+    await this.realtime.professionalsMoved(
+      done.moved[0]?.professional.businessId ?? '',
+      done.moved.map((m) => m.professional.id),
+      true,
+    );
     const cancelled = done.closed.filter((c) => c.change !== 'none');
     for (const c of cancelled)
       await this.officeAssignments.recordClosed(
@@ -715,9 +723,13 @@ export class ProfessionalsService {
     void professional;
   }
 
-  /** Revocar sus enlaces y PIN y cerrar su canal en vivo (módulo 7). */
-  private afterDeactivated(professional: Professional): void {
-    void professional;
+  /**
+   * Desactivado, su sesión del consultorio se cierra en el acto (SPEC-14) y
+   * con ella su canal en vivo (SPEC-18).
+   */
+  private async afterDeactivated(professional: Professional): Promise<void> {
+    await revokeSessionsOf(this.dataSource.manager, professional.id);
+    this.realtime.closeDoctorChannels(professional.id);
   }
 
   // ---

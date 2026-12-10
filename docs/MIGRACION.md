@@ -35,12 +35,12 @@ Cada uno depende de los anteriores.
 | 2 | **Auditoría y seguridad** (registro de eventos, limitador de intentos, cifrado/huellas) | `lib/seguridad` | `eventos_seguridad` | SPEC-03 | ✅ verificada |
 | 3 | **Catálogos** (servicios, consultorios, profesionales, programas, especialidades, alias, consultorio temporal/habitual) | `lib/turnos/reglas-catalogo*`, `lib/programas`, `lib/especialidades`, `lib/catalogo-del-medico`, `app/api/turnos/{servicios,modulos,profesionales,programas,especialidades,consultorio-temporal}` | `servicios`, `modulos`, `alias_consultorio`, `profesionales`, `programas`, `especialidades`, `profesionales_*`, `asignaciones_temporales_consultorio` | SPEC-04 (servicios y consultorios), SPEC-05 (programas y especialidades), SPEC-06 (profesionales) | SPEC-04, 05 y 06 ✅ verificadas · consultorio temporal y cupo pasan al módulo 5 |
 | 4 | **Configuración del negocio** (ajustes, jornadas, reglas de cierre, marca/logo, fondos, nombres de secciones) | `lib/turnos/configuracion*`, `lib/marca`, `lib/fondos`, `app/api/turnos/{configuracion,reglas-de-cierre}`, `app/api/marca`, `app/api/fondos` | `configuracion`, `reglas_cierre_turnos` | SPEC-07 (ajustes: sonido, jornadas, cierre, nombres de secciones) | SPEC-07 ✅ verificada · fondo, cartelera y voz con módulos 9–10; logo y galería, spec propia |
-| 5 | **Agenda y citas** (CRUD, carga diaria XML/Excel, llegada/admisiones, cambio de profesional, purga) | `lib/citas`, `app/api/turnos/citas/*`, `app/api/turnos/agenda/*` | `citas`, `cargas_citas` | SPEC-08 (citas a mano), SPEC-09 (parrilla del día + consultorio temporal y cupo), SPEC-10 (carga diaria y purga) | SPEC-08 y SPEC-09 ✅ verificadas · SPEC-10 pendiente · la llegada pasa al módulo 6 |
-| 6 | **Turnos** (generación al llegar, fila por médico, llamar, rellamar, atendido, ausente, cierre automático y fin de jornada) | `lib/turnos/reglas-{fila,llamado,cierre,recuperacion}*`, `barrido-fin-de-jornada`, `app/api/turnos/*` | `turnos`, `llamados_anteriores_rellamado` | — | pendiente |
-| 7 | **Consultorio del médico** (entrada con PIN de 6 dígitos, sesión del médico, actividad, llamar desde su consultorio) | `lib/consultorio`, `app/api/consultorio/*`, `app/api/medico`, `app/api/profesionales/*/pin` | `pines_profesional`, `accesos_profesional` | — | pendiente |
-| 8 | **Tiempo real** (canales en vivo para consultorio, panel y televisores) | `lib/realtime` (SSE en proceso) | — | — | pendiente |
-| 9 | **Televisores y cartelera** (vincular TV con PIN, grupos de TV, cobertura, estado de la cartelera, presentación) | `lib/pantallas`, `app/api/pantallas/*`, `app/api/turnos/pantalla` | `pantallas`, `pines_pantalla`, `grupos_tv*`, `pantallas_grupo`, `pines_generales_cedidos` | — | pendiente |
-| 10 | **Voz del llamado** (frase, cola de voz, audio generado) | `lib/voz`, `app/api/pantallas/voz/*` | — | — | pendiente |
+| 5 | **Agenda y citas** (CRUD, carga diaria XML/Excel, llegada/admisiones, cambio de profesional, purga) | `lib/citas`, `app/api/turnos/citas/*`, `app/api/turnos/agenda/*` | `citas`, `cargas_citas` | SPEC-08 (citas a mano), SPEC-09 (parrilla del día + consultorio temporal y cupo), SPEC-10 (carga diaria y purga) | SPEC-08, 09 y 10 ✅ verificadas · la llegada pasa al módulo 6 |
+| 6 | **Turnos** (generación al llegar, fila por médico, llamar, rellamar, atendido, ausente, cierre automático y fin de jornada) | `lib/turnos/reglas-{fila,llamado,cierre,recuperacion}*`, `barrido-fin-de-jornada`, `app/api/turnos/*` | `turnos`, `llamados_anteriores_rellamado` | SPEC-13 (llegada y turno), SPEC-15 (llamar y cerrar desde el consultorio), SPEC-16 (fin de jornada) | SPEC-13 y SPEC-15 ✅ verificadas · SPEC-16 verificada · ventanilla fuera de alcance (`PRODUCT.md`) |
+| 7 | **Consultorio del médico** (entrada con PIN de 6 dígitos, sesión del médico, actividad, llamar desde su consultorio) | `lib/consultorio`, `app/api/consultorio/*`, `app/api/medico`, `app/api/profesionales/*/pin` | `pines_profesional`, `accesos_profesional` | SPEC-14 (entrada con PIN y sesión), SPEC-15 (pantalla del consultorio), SPEC-17 (equipos bloqueados y cierres que no llegaron) | SPEC-14, 15 y 17 ✅ verificadas |
+| 8 | **Tiempo real** (canales en vivo para consultorio, panel y televisores) | `lib/realtime` (SSE en proceso) | — | SPEC-18 (canal del personal y del médico; el del televisor, con el módulo 9) | SPEC-18 ✅ verificada (televisor con el módulo 9) |
+| 9 | **Televisores y cartelera** (vincular TV con PIN, grupos de TV, cobertura, estado de la cartelera, presentación) | `lib/pantallas`, `app/api/pantallas/*`, `app/api/turnos/pantalla` | `pantallas`, `pines_pantalla`, `grupos_tv*`, `pantallas_grupo`, `pines_generales_cedidos` | SPEC-19 (cartelera y sus ajustes), SPEC-20 (televisores: PIN, vincular, foto y canal), SPEC-21 (grupos de TV) | SPEC-19, SPEC-20 y SPEC-21 ✅ verificadas · voz con el módulo 10 |
+| 10 | **Voz del llamado** (frase, cola de voz, audio generado) | `lib/voz`, `app/api/pantallas/voz/*` | — | SPEC-22 (ajustes y texto del llamado), SPEC-23 (audio con Piper en el servidor) | SPEC-22 ✅ verificada · SPEC-23 ✅ verificada |
 
 Notas del módulo 3: alias de consultorio van con el módulo 5 (los crea la
 carga de citas); unificar consultorios y ocupación de hoy, después del módulo 6.
@@ -51,7 +51,9 @@ se apoyan en las citas de cada médico: van en una spec propia con el módulo 5
 (decisión del dueño al aprobar SPEC-06, 2026-12-06).
 
 Fuera de la migración por ahora (ver `PRODUCT.md`): histórico, estadísticas,
-reportes, ventanilla del operador, demostración y simulación.
+ventanilla del operador, demostración y simulación. El **Historial de turnos**
+y los **Reportes** (vivos en el monolito) se migraron aparte: SPEC-27
+(`src/history`, `src/reports`), verificada.
 
 ## Decisiones que afectan a todos los módulos (resueltas 2026-12-05)
 
@@ -102,3 +104,13 @@ Código, tablas y rutas en inglés; textos para el usuario en español. Usa
 | Pantalla / televisor | `Screen` | `/screens` |
 | Grupo de TV | `ScreenGroup` | `/screen-groups` |
 | Evento de seguridad | `SecurityEvent` | `security_events` |
+| Canal en vivo (SSE) | `RealtimeService` | `/realtime/stream`, `/doctor/stream` |
+| `turno.llamado` / `modulo.liberado` | `ticket.called` / `office.freed` | evento SSE |
+| `fila.cambiada` / `cartelera.cambiada` | `queue.changed` / `board.changed` | evento SSE |
+| `configuracion.cambiada` / `dia.cambiado` | `settings.changed` / `day.changed` | evento SSE |
+| `latido` / `canal.listo` / `sesion.cerrada` | `heartbeat` / `channel.ready` / `session.closed` | control SSE |
+| Casilla (de la pantalla) / puesto | `Slot` / `seat` | |
+| Cartelera (estado de la sala) | `board` / `BoardSlot` | `/tickets/board`, `/settings/board` |
+| Columna de la cartelera / abreviatura | `BoardColumn` / `abbreviations` | `business_settings` |
+| Pantalla / televisor, PIN de pantallas | `Screen` / `ScreenPin` | `screens`, `screen_pins`, `/screens/*` |
+| `pantalla.desvinculada` | `screen.unlinked` | mensaje de control SSE |

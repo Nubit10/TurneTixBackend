@@ -68,6 +68,22 @@ export class BusinessSettings {
   @Column('jsonb', { default: {} })
   sectionNames: Record<string, string>;
 
+  /** Las columnas de la cartelera (SPEC-19); null = las de partida. */
+  @Column('jsonb', { nullable: true })
+  boardColumns: unknown;
+
+  /** Cómo se abrevia cada servicio en la cartelera (SPEC-19). */
+  @Column('jsonb', { default: [] })
+  abbreviations: unknown;
+
+  /** Fondo de la cartelera: '' de fábrica, 'none' liso, o una URL https (SPEC-19). */
+  @Column('text', { default: '' })
+  background: string;
+
+  /** La voz del llamado (SPEC-22); null = la de partida. Se valida al leerla. */
+  @Column('jsonb', { nullable: true })
+  voice: unknown;
+
   /** Sube en cada guardado de los ajustes: evita pisar el cambio de otro. */
   @Column('int', { default: 1 })
   version: number;

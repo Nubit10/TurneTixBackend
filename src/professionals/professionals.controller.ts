@@ -1,3 +1,4 @@
+import { AnnounceSettingsChanged } from '../realtime/decorators/announce-settings-changed.decorator';
 import {
   Body,
   Controller,
@@ -27,8 +28,10 @@ import {
 } from './dto/assign-programs.dto';
 import { CreateProfessionalDto } from './dto/create-professional.dto';
 import { ListProfessionalsDto } from './dto/list-professionals.dto';
+import { RecalculateShiftsDto } from './dto/recalculate-shifts.dto';
 import { UpdateProfessionalDto } from './dto/update-professional.dto';
 import { ProfessionalsService } from './professionals.service';
+import { UsualShiftsService } from './usual-shifts.service';
 
 /** No hay DELETE a propósito: un médico se desactiva. */
 @ApiTags('Professionals')
@@ -38,6 +41,7 @@ export class ProfessionalsController {
     private readonly professionalsService: ProfessionalsService,
     private readonly appointmentsService: AppointmentsService,
     private readonly officeAssignments: OfficeAssignmentsService,
+    private readonly usualShifts: UsualShiftsService,
   ) {}
 
   @Get()
@@ -56,6 +60,19 @@ export class ProfessionalsController {
     return this.appointmentsService.shiftsToday(user);
   }
 
+  /** Jornada habitual según las citas (SPEC-10). Antes de `:id`. */
+  @Post('shifts/recalculate')
+  @AnnounceSettingsChanged()
+  @HttpCode(200)
+  @RequireSection('professionals')
+  recalculateShifts(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: RecalculateShiftsDto,
+    @Ip() ip: string,
+  ) {
+    return this.usualShifts.recalculateFor(user, dto, ip || null);
+  }
+
   @Get(':id')
   @Auth(UserRole.ADMIN, UserRole.OPERATOR)
   findOne(
@@ -66,6 +83,7 @@ export class ProfessionalsController {
   }
 
   @Post()
+  @AnnounceSettingsChanged()
   @RequireSection('professionals')
   create(
     @GetUser() user: AuthenticatedUser,
@@ -76,6 +94,7 @@ export class ProfessionalsController {
   }
 
   @Patch(':id')
+  @AnnounceSettingsChanged()
   @RequireSection('professionals')
   update(
     @GetUser() user: AuthenticatedUser,
@@ -124,6 +143,7 @@ export class ProfessionalsController {
   }
 
   @Put(':id/programs')
+  @AnnounceSettingsChanged()
   @RequireSection('professionals')
   replacePrograms(
     @GetUser() user: AuthenticatedUser,
@@ -150,6 +170,7 @@ export class ProfessionalsController {
   }
 
   @Put(':id/specialties')
+  @AnnounceSettingsChanged()
   @RequireSection('professionals')
   replaceSpecialties(
     @GetUser() user: AuthenticatedUser,

@@ -21,6 +21,7 @@ import { ChangeProfessionalDto } from './dto/change-professional.dto';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { DayDto, ListAppointmentsDto } from './dto/list-appointments.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
+import { ScheduleDto, SchedulePageDto } from './dto/schedule.dto';
 import { SearchAppointmentsDto } from './dto/search-appointments.dto';
 
 /**
@@ -52,11 +53,33 @@ export class AppointmentsController {
     return this.appointmentsService.create(user, dto, ip || null);
   }
 
-  /** La parrilla del día (SPEC-09). Cualquier día: es lectura. */
+  /** Registrar la llegada del paciente: nace su turno (SPEC-13). */
+  @Post(':id/arrival')
+  @RequireSection('arrivals', 'appointments', 'agenda')
+  registerArrival(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Ip() ip: string,
+  ) {
+    return this.appointmentsService.registerArrival(user, id, ip || null);
+  }
+
+  /** La agenda de una jornada en tarjetas (SPEC-12). Cualquier día: es lectura. */
   @Get('schedule')
   @RequireSection('appointments', 'agenda')
-  schedule(@GetUser() user: AuthenticatedUser, @Query() query: DayDto) {
-    return this.appointmentsService.schedule(user, query.date);
+  schedule(@GetUser() user: AuthenticatedUser, @Query() query: ScheduleDto) {
+    return this.appointmentsService.schedule(user, query);
+  }
+
+  /** Las citas siguientes de una tarjeta (scroll dentro de la tarjeta). */
+  @Get('schedule/:professionalId')
+  @RequireSection('appointments', 'agenda')
+  schedulePage(
+    @GetUser() user: AuthenticatedUser,
+    @Param('professionalId', ParseUUIDPipe) professionalId: string,
+    @Query() query: SchedulePageDto,
+  ) {
+    return this.appointmentsService.schedulePage(user, professionalId, query);
   }
 
   /** El documento va en el cuerpo, nunca en la URL. */

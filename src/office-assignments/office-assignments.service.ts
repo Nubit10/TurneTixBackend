@@ -1,3 +1,4 @@
+import { RealtimeService } from '../realtime/realtime.service';
 import {
   BadRequestException,
   ConflictException,
@@ -73,6 +74,7 @@ export class OfficeAssignmentsService {
     @InjectRepository(TemporaryOfficeAssignment)
     private readonly assignmentRepository: Repository<TemporaryOfficeAssignment>,
     private readonly securityEvents: SecurityEventsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   private get manager(): EntityManager {
@@ -351,6 +353,11 @@ export class OfficeAssignmentsService {
         },
       });
 
+    await this.realtime.professionalsMoved(
+      professional.businessId,
+      outcome.created.map((a) => a.professionalId),
+      false,
+    );
     const swapped = outcome.created
       .filter((a) => a.professionalId !== professional.id)
       .map((a) => outcome.names.get(a.professionalId) ?? '');
@@ -375,7 +382,14 @@ export class OfficeAssignmentsService {
     const closed = await this.manager.transaction((manager) =>
       this.closeIn(manager, { businessId, id, userId: user.id, today }),
     );
-    if (closed.change !== 'none') await this.recordClosed(user, ip, closed);
+    if (closed.change !== 'none') {
+      await this.recordClosed(user, ip, closed);
+      await this.realtime.professionalsMoved(
+        businessId,
+        [closed.assignment.professionalId],
+        false,
+      );
+    }
     return {
       assignment: toPublicAssignment(closed.assignment),
       change: closed.change,

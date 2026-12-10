@@ -65,7 +65,8 @@ Carga de agenda  →  Llegada del paciente  →  Turno en la fila del médico
 
 Retirado en el monolito y no se migra hasta que se decida:
 
-- Histórico, estadísticas y reportes (sus datos no están validados).
+- Histórico y estadísticas (sus datos no están validados). El Historial de
+  turnos y los Reportes sí se migraron (SPEC-27): siguen vivos en el monolito.
 - Llamado por ventanilla del operador (el negocio no lo usaba).
 - Cuenta de demostración y simulación de carga.
 - Integración por API con el sistema del negocio (hoy la agenda entra por archivo).

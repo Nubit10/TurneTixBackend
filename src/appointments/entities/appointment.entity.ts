@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { AppointmentImport } from '../../appointment-imports/entities/appointment-import.entity';
 import { Professional } from '../../professionals/entities/professional.entity';
 import { Service } from '../../services/entities/service.entity';
 import {
@@ -152,9 +153,13 @@ export class Appointment {
   @Column('text', { nullable: true })
   reassignReason: string | null;
 
-  /** La carga de la que entró; la FK llega con SPEC-10. */
+  /** La última carga que la creó o la corrigió (SPEC-10). */
   @Column('uuid', { nullable: true })
   importId: string | null;
+
+  @ManyToOne(() => AppointmentImport, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'importId' })
+  appointmentImport?: AppointmentImport | null;
 
   /** Con zona: sin ella el driver lo lee como hora local y lo corre. */
   @CreateDateColumn({ type: 'timestamptz' })

@@ -1,3 +1,4 @@
+import { ScreenGroupService } from '../screen-groups/entities/screen-group-service.entity';
 import {
   BadRequestException,
   Injectable,
@@ -61,6 +62,9 @@ const HAS_SPECIALTIES =
   'Este servicio no se puede borrar porque tiene especialidades.';
 
 /** Catálogo de servicios del negocio (SPEC-04). */
+
+const USED_BY_SCREEN =
+  'Este servicio no se puede borrar porque lo usa un televisor.';
 @Injectable()
 export class ServicesService {
   private readonly logger = new Logger(ServicesService.name);
@@ -191,8 +195,8 @@ export class ServicesService {
 
   /**
    * Médicos, activos o no (SPEC-06), programas y especialidades (SPEC-05) y
-   * citas no canceladas (SPEC-08) impiden el borrado. Faltan turnos
-   * (módulo 6) y televisores (módulo 9).
+   * citas no canceladas (SPEC-08) y los grupos de TV que lo cubren
+   * (SPEC-21) impiden el borrado.
    */
   private async ensureCanBeDeleted(service: Service): Promise<void> {
     const where = { businessId: service.businessId, serviceId: service.id };
@@ -213,6 +217,8 @@ export class ServicesService {
       })
     )
       throw new BadRequestException(hasAppointments(service.name));
+    if (await manager.existsBy(ScreenGroupService, { serviceId: service.id }))
+      throw new BadRequestException(USED_BY_SCREEN);
   }
 
   /**

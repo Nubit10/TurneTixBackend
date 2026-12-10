@@ -1,25 +1,41 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
+import { BoardModule } from './board/board.module';
+import { BlockedDevicesModule } from './blocked-devices/blocked-devices.module';
+import { RealtimeModule } from './realtime/realtime.module';
 import { BusinessesModule } from './businesses/businesses.module';
+import { DoctorAccessModule } from './doctor-access/doctor-access.module';
+import { DoctorDeskModule } from './doctor-desk/doctor-desk.module';
+import { EndOfDayModule } from './jobs/end-of-day/end-of-day.module';
 import { CommonModule } from './common/common.module';
 import { SecurityModule } from './security/security.module';
+import { ScreensModule } from './screens/screens.module';
+import { VoiceEngineModule, VoiceModule } from './voice/voice.module';
 import { SeedModule } from './seed/seed.module';
 import { UsersModule } from './users/users.module';
 import { ServicesModule } from './services/services.module';
 import { OfficesModule } from './offices/offices.module';
 import { ProfessionalsModule } from './professionals/professionals.module';
 import { ProgramsModule } from './programs/programs.module';
+import { AppointmentImportsModule } from './appointment-imports/appointment-imports.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 import { OfficeAssignmentsModule } from './office-assignments/office-assignments.module';
+import { BrandModule } from './brand/brand.module';
+import { MediaModule } from './media/media.module';
 import { SettingsModule } from './settings/settings.module';
 import { SpecialtiesModule } from './specialties/specialties.module';
+import { TicketsModule } from './tickets/tickets.module';
 
+import { HistoryModule } from './history/history.module';
+import { ReportsModule } from './reports/reports.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
 
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
@@ -41,6 +57,14 @@ import { SpecialtiesModule } from './specialties/specialties.module';
     CommonModule,
     SecurityModule,
     AuthModule,
+    BlockedDevicesModule,
+    BoardModule,
+    ScreensModule,
+    VoiceEngineModule,
+    VoiceModule,
+    MediaModule,
+    BrandModule,
+    RealtimeModule,
     BusinessesModule,
     UsersModule,
     SeedModule,
@@ -52,6 +76,13 @@ import { SpecialtiesModule } from './specialties/specialties.module';
     OfficeAssignmentsModule,
     SettingsModule,
     AppointmentsModule,
+    AppointmentImportsModule,
+    TicketsModule,
+    DoctorAccessModule,
+    DoctorDeskModule,
+    EndOfDayModule,
+    HistoryModule,
+    ReportsModule,
   ],
 })
 export class AppModule {}

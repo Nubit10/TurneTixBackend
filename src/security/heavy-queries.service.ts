@@ -11,9 +11,10 @@ import { TooManyRequests } from './helpers/request-throttle';
  *   3. Un techo global de consultas pesadas a la vez: la que no cabe recibe
  *      503 en el acto, sin cola (una cola solo retrasa el problema).
  *
- * `historico` y `estadisticas` no se portan: están fuera de la migración.
+ * `estadisticas` no se porta: está fuera de la migración. `history` es el
+ * Historial y los Reportes (SPEC-27), con un solo cupo.
  */
-export type HeavyQuery = 'import' | 'purge_preview' | 'purge';
+export type HeavyQuery = 'history' | 'import' | 'purge_preview' | 'purge';
 
 interface Limit {
   perUser: number;
@@ -25,6 +26,8 @@ const ONE_MINUTE = 60_000;
 
 /** Importar y purgar se hacen una vez al día. Vista previa y purga, cupos separados. */
 export const HEAVY_QUERY_LIMITS: Record<HeavyQuery, Limit> = {
+  // La pantalla recarga al mover un filtro: dos por segundo es mucho.
+  history: { perUser: 120, perOrigin: 1200, windowMs: ONE_MINUTE },
   import: { perUser: 20, perOrigin: 60, windowMs: 10 * ONE_MINUTE },
   purge_preview: { perUser: 60, perOrigin: 300, windowMs: 10 * ONE_MINUTE },
   purge: { perUser: 10, perOrigin: 30, windowMs: 10 * ONE_MINUTE },
@@ -58,8 +61,10 @@ export class HeavyQueriesService {
     type: HeavyQuery,
     who: { userId: string; ip: string | null },
     query: () => Promise<T>,
+    /** Si se da, el 429 lleva `Retry-After` (SPEC-27). */
+    response?: { setHeader(name: string, value: string): unknown },
   ): Promise<T> {
-    this.brake(type, who);
+    this.brake(type, who, response);
     if (this.running >= this.maxAtOnce) {
       throw new ServiceUnavailableException(
         'El servidor está generando otros informes en este momento. Vuelve a intentarlo en unos segundos.',
@@ -73,18 +78,25 @@ export class HeavyQueriesService {
     }
   }
 
-  private brake(type: HeavyQuery, who: { userId: string; ip: string | null }) {
+  private brake(
+    type: HeavyQuery,
+    who: { userId: string; ip: string | null },
+    response?: { setHeader(name: string, value: string): unknown },
+  ) {
     const { perUser, perOrigin, windowMs } = HEAVY_QUERY_LIMITS[type];
-    const exceeded = (action: string, key: string, limit: number) =>
-      !this.limiter.hit(action, key, limit, windowMs).allowed;
-
-    if (
-      (who.ip && exceeded(`${type}_ip`, who.ip, perOrigin)) ||
-      exceeded(`${type}_user`, who.userId, perUser)
-    ) {
-      throw new TooManyRequests(
-        `Se hicieron demasiadas consultas de este tipo en poco tiempo. Espera como mucho ${minutesOf(windowMs)} y vuelve a intentarlo.`,
-      );
-    }
+    // Como antes: si la IP ya se pasó, no se le cuenta al usuario.
+    let hit = who.ip
+      ? this.limiter.hit(`${type}_ip`, who.ip, perOrigin, windowMs)
+      : null;
+    if (!hit || hit.allowed)
+      hit = this.limiter.hit(`${type}_user`, who.userId, perUser, windowMs);
+    if (hit.allowed) return;
+    response?.setHeader(
+      'Retry-After',
+      String(Math.max(1, hit.retryAfterSeconds)),
+    );
+    throw new TooManyRequests(
+      `Se hicieron demasiadas consultas de este tipo en poco tiempo. Espera como mucho ${minutesOf(windowMs)} y vuelve a intentarlo.`,
+    );
   }
 }

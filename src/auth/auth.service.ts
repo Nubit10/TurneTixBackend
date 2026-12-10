@@ -1,3 +1,4 @@
+import { DeviceTrackerService } from '../blocked-devices/device-tracker.service';
 import {
   BadRequestException,
   HttpException,
@@ -42,6 +43,7 @@ export class AuthService {
     private readonly revokedRepository: Repository<RevokedSession>,
     private readonly sessionTokens: SessionTokenService,
     private readonly securityEvents: SecurityEventsService,
+    private readonly deviceTracker: DeviceTrackerService,
     rateLimiter: RateLimiter,
   ) {
     this.limiter = new LoginLimiter(rateLimiter);
@@ -92,6 +94,7 @@ export class AuthService {
     }
 
     this.limiter.recordSuccess(accountKey, ip);
+    this.deviceTracker.trustIp(user.businessId, ip);
     await this.securityEvents.record({
       businessId: user.businessId,
       type: EVENTS.INICIO_SESION,

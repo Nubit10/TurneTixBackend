@@ -1,3 +1,4 @@
+import { AnnounceSettingsChanged } from '../realtime/decorators/announce-settings-changed.decorator';
 import {
   Body,
   Controller,
@@ -41,6 +42,7 @@ export class OfficesController {
   }
 
   @Post()
+  @AnnounceSettingsChanged()
   @RequireSection('offices')
   create(
     @GetUser() user: AuthenticatedUser,
@@ -51,6 +53,7 @@ export class OfficesController {
   }
 
   @Patch(':id')
+  @AnnounceSettingsChanged()
   @RequireSection('offices')
   update(
     @GetUser() user: AuthenticatedUser,

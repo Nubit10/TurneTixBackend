@@ -42,6 +42,11 @@ const SAVE_RULES: Readonly<Record<string, (detail: Detail) => boolean>> = {
   [EVENTS.PIN_ACTIVADO]: ALWAYS,
   [EVENTS.PIN_DESACTIVADO]: ALWAYS,
   [EVENTS.PIN_ELIMINADO]: ALWAYS,
+  // SPEC-17: el administrador levantó un bloqueo antes de tiempo.
+  [EVENTS.PIN_EQUIPO_DESBLOQUEADO]: ALWAYS,
+  // SPEC-27: sacar varios días de pacientes es una extracción (solo se
+  // registra cuando abarca más de un día).
+  [EVENTS.HISTORICO_CONSULTADO]: ALWAYS,
 };
 
 /** Solo éxitos: un intento fallido no cambió nada que haya que explicar. */

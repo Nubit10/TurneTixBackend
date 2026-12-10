@@ -1,9 +1,11 @@
+import { type QueueRef, RealtimeService } from '../realtime/realtime.service';
 import {
   BadRequestException,
   HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, MoreThan, Not, Repository } from 'typeorm';
@@ -19,16 +21,26 @@ import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { OfficeAssignmentsService } from '../office-assignments/office-assignments.service';
 import { Professional } from '../professionals/entities/professional.entity';
+import { Shift } from '../professionals/interfaces/shift';
 import { PROFESSIONAL_NOT_FOUND } from '../professionals/professionals.service';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
 import { QueueMode } from '../services/interfaces/queue-mode';
+import { Service } from '../services/entities/service.entity';
 import { SettingsService } from '../settings/settings.service';
+import { Ticket } from '../tickets/entities/ticket.entity';
+import { TicketStatus } from '../tickets/interfaces/ticket-status';
+import {
+  ARRIVAL_SECTIONS,
+  TicketsService,
+  toPublicTicket,
+} from '../tickets/tickets.service';
 import { CancelAppointmentDto } from './dto/cancel-appointment.dto';
 import { ChangeProfessionalDto } from './dto/change-professional.dto';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { ListAppointmentsDto } from './dto/list-appointments.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
+import { PAGE_SIZE, ScheduleDto, SchedulePageDto } from './dto/schedule.dto';
 import {
   Appointment,
   APPOINTMENT_OF_DAY,
@@ -57,7 +69,7 @@ import {
   shiftFromTimes,
   worksInBlock,
 } from './helpers/booking-shift';
-import { buildSchedule, ScheduleDoctor } from './helpers/schedule';
+import { buildAgenda, pageOf, ScheduleDoctor } from './helpers/schedule';
 import {
   instantOf,
   isValidDate,
@@ -71,6 +83,7 @@ import {
 } from './interfaces/appointment-status';
 
 export const APPOINTMENT_NOT_FOUND = 'La cita indicada no existe.';
+const ALREADY_ARRIVED = 'Esta cita ya registró la llegada del paciente.';
 const INVALID_DATE = 'Indica una fecha que exista, en formato AAAA-MM-DD.';
 const NO_DOCUMENT = 'Ingresa el documento del paciente.';
 const dayPassed = (date: string) =>
@@ -108,10 +121,24 @@ export class AppointmentsService {
     private readonly settingsService: SettingsService,
     private readonly securityEvents: SecurityEventsService,
     private readonly officeAssignments: OfficeAssignmentsService,
+    private readonly tickets: TicketsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   private get manager(): EntityManager {
     return this.appointmentRepository.manager;
+  }
+
+  /** `queue.changed` de las filas de HOY que tocó la acción (SPEC-18). */
+  private queuesOfToday(
+    scope: { businessId: string; timeZone: string },
+    refs: Array<{ date: string } & QueueRef>,
+  ) {
+    const today = todayIn(scope.timeZone);
+    this.realtime.queuesChanged(
+      scope.businessId,
+      refs.filter((r) => r.date === today),
+    );
   }
 
   /** Las del día (sin `date`, hoy), sin canceladas y solo de médicos que atienden. */
@@ -174,6 +201,13 @@ export class AppointmentsService {
       time: dto.time,
       professionalId: professional.id,
     });
+    this.queuesOfToday(scope, [
+      {
+        date: dto.date,
+        serviceId: professional.serviceId,
+        professionalId: professional.id,
+      },
+    ]);
     return toPublicAppointment(appointment, scope.timeZone);
   }
 
@@ -237,6 +271,7 @@ export class AppointmentsService {
         ? { from: appointment.professionalId, to: professional.id }
         : {}),
     });
+    this.queuesOfToday(scope, [appointment, saved]);
     return toPublicAppointment(saved, scope.timeZone);
   }
 
@@ -269,6 +304,7 @@ export class AppointmentsService {
       startsAt: saved.startsAt.toISOString(),
       reason: saved.cancelReason,
     });
+    this.queuesOfToday(scope, [saved]);
     return toPublicAppointment(saved, scope.timeZone);
   }
 
@@ -301,23 +337,41 @@ export class AppointmentsService {
     await this.ensureFreeForMove(appointment, target, time);
 
     try {
-      const result = await this.appointmentRepository.update(
-        {
-          id,
-          status: appointment.status,
-          professionalId: appointment.professionalId,
-        },
-        {
-          reportProfessionalId: reportProfessionalOf(appointment),
-          previousProfessionalId: appointment.professionalId,
-          professionalId: target.id,
-          serviceId: target.serviceId,
-          reassignedAt: new Date(),
-          reassignedBy: user.id,
-          reassignReason: dto.reason,
-        },
-      );
-      if (!result.affected) throw new BadRequestException(CHANGED_MEANWHILE);
+      await this.manager.transaction(async (manager) => {
+        const result = await manager.update(
+          Appointment,
+          {
+            id,
+            status: appointment.status,
+            professionalId: appointment.professionalId,
+          },
+          {
+            reportProfessionalId: reportProfessionalOf(appointment),
+            previousProfessionalId: appointment.professionalId,
+            professionalId: target.id,
+            serviceId: target.serviceId,
+            reassignedAt: new Date(),
+            reassignedBy: user.id,
+            reassignReason: dto.reason,
+          },
+        );
+        if (!result.affected) throw new BadRequestException(CHANGED_MEANWHILE);
+        // El turno del que espera se va con él, con su código y su puesto
+        // (SPEC-13); si lo llamaron en medio, no se mueve nada.
+        if (ticket?.id) {
+          const moved = await this.tickets.moveWaiting(manager, ticket.id, {
+            professionalId: target.id,
+            serviceId: target.serviceId,
+          });
+          if (!moved)
+            throw new BadRequestException(
+              whyNotChangeProfessional(AppointmentStatus.ARRIVED, {
+                waiting: false,
+                calledBy: ticket.calledBy,
+              }) ?? CHANGED_MEANWHILE,
+            );
+        }
+      });
     } catch (error) {
       if (isUniqueViolation(error, APPOINTMENT_OF_DAY))
         throw new BadRequestException(samePatientThere(target.name));
@@ -334,7 +388,111 @@ export class AppointmentsService {
       to: target.id,
       reason: dto.reason,
     });
+    this.queuesOfToday(scope, [appointment, saved]);
+    // Ya llegado: cambia el "próximo" de las dos casillas.
+    if (saved.status === AppointmentStatus.ARRIVED)
+      this.realtime.publish(scope.businessId, { type: 'board.changed' });
     return toPublicAppointment(saved, scope.timeZone);
+  }
+
+  /**
+   * Registrar la llegada (SPEC-13): la cita pasa a ARRIVED y nace su turno en
+   * la fila del médico, juntos o nada. El reintento devuelve el mismo turno.
+   */
+  async registerArrival(
+    user: AuthenticatedUser,
+    id: string,
+    ip: string | null,
+  ) {
+    assertAnySection(user, ...ARRIVAL_SECTIONS);
+    const scope = await this.scopeOf(user);
+    const appointment = await this.findInBusiness(scope.businessId, id);
+    const answer = async (ticket: Ticket, alreadyRegistered: boolean) => ({
+      ticket: toPublicTicket(ticket, scope.timeZone),
+      receipt: await this.tickets.receipt(ticket, scope.timeZone),
+      alreadyRegistered,
+    });
+
+    if (appointment.status === AppointmentStatus.CANCELLED)
+      throw new BadRequestException('La cita fue cancelada.');
+    if (appointment.status === AppointmentStatus.ARRIVED) {
+      const current = (
+        await this.tickets.currentOf(scope.businessId, [id])
+      ).get(id);
+      if (current) return answer(current, true);
+    }
+    if (appointment.status !== AppointmentStatus.SCHEDULED)
+      throw new BadRequestException(ALREADY_ARRIVED);
+    const today = todayIn(scope.timeZone);
+    if (appointment.date !== today)
+      throw new BadRequestException(
+        `Esta cita no es de hoy, es del ${appointment.date}. Solo se puede registrar la llegada el mismo día de la cita.`,
+      );
+    const professional = await this.professionalOf(
+      scope.businessId,
+      appointment.professionalId,
+      today,
+    );
+    rejectIf(this.whyNot(professional, 'admit'));
+    const service = await this.manager.findOneByOrFail(Service, {
+      id: appointment.serviceId,
+    });
+
+    const { ticket, created } = await this.manager.transaction(
+      async (manager) => {
+        // El candado del médico PRIMERO: dos llegadas a su fila no leen la
+        // misma cola ni sacan la misma clave.
+        await this.tickets.lockProfessional(
+          manager,
+          appointment.professionalId,
+        );
+        const marked = await manager.update(
+          Appointment,
+          {
+            id,
+            status: AppointmentStatus.SCHEDULED,
+            professionalId: appointment.professionalId,
+            startsAt: appointment.startsAt,
+          },
+          { status: AppointmentStatus.ARRIVED },
+        );
+        if (marked.affected)
+          return {
+            ticket: await this.tickets.createOnArrival(
+              manager,
+              appointment,
+              service.prefix,
+            ),
+            created: true,
+          };
+        // No avanzó: otra petición la registró (su turno), o la cita cambió
+        // de médico u hora en medio (409: hay que volver a buscarla).
+        const now = await manager.findOneByOrFail(Appointment, { id });
+        const changed =
+          now.professionalId !== appointment.professionalId ||
+          now.startsAt.getTime() !== appointment.startsAt.getTime();
+        if (now.status === AppointmentStatus.SCHEDULED && changed)
+          throw new ConflictException(
+            'La cita cambió de profesional o de hora mientras registrabas la llegada. Búscala de nuevo y vuelve a registrarla.',
+          );
+        const current = (
+          await this.tickets.currentOf(scope.businessId, [id], manager)
+        ).get(id);
+        if (now.status === AppointmentStatus.CANCELLED)
+          throw new BadRequestException('La cita fue cancelada.');
+        if (!current) throw new BadRequestException(ALREADY_ARRIVED);
+        return { ticket: current, created: false };
+      },
+    );
+
+    if (created) {
+      await this.record(user, ip, EVENTS.LLEGADA_REGISTRADA, ticket.code, {
+        appointmentId: id,
+        professionalId: ticket.professionalId,
+      });
+      this.realtime.queuesChanged(scope.businessId, [ticket]);
+    }
+    return answer(ticket, !created);
   }
 
   /** A quién se puede pasar un paciente ese día, por servicio. */
@@ -427,14 +585,19 @@ export class AppointmentsService {
       ...new Set(ofToday.map((a) => a.professionalId)),
     ]);
     const placeById = new Map(places.map((p) => [p.id, p]));
+    const tickets = await this.tickets.currentOf(
+      scope.businessId,
+      ofToday.map((a) => a.id),
+    );
     return {
       today: ofToday.map((a) => {
         const p = placeById.get(a.professionalId);
+        const ticket = tickets.get(a.id);
         return {
           ...toPublicAppointment(a, scope.timeZone),
           cannotAdmitReason: this.whyNot(p, 'admit'),
-          // El turno llega con el módulo 6.
-          ticketCode: null,
+          ticketCode: ticket?.code ?? null,
+          ticket: ticket ? toPublicTicket(ticket, scope.timeZone) : null,
         };
       }),
       upcoming: upcoming.map((a) => toPublicAppointment(a, scope.timeZone)),
@@ -442,13 +605,61 @@ export class AppointmentsService {
   }
 
   /**
-   * La parrilla del día (SPEC-09): médicos que atienden ese día (con su
-   * consultorio del día) de servicios por profesional, sus citas vivas en
-   * celdas, y lo que no cae en ninguna en `outsideHours`.
+   * La agenda de una jornada en tarjetas (SPEC-12): médicos que atienden ese
+   * día (con su consultorio del día) de servicios por profesional, filtrados
+   * por un solo buscador, con la primera página de citas de cada uno.
    */
-  async schedule(user: AuthenticatedUser, date: string) {
+  async schedule(user: AuthenticatedUser, query: ScheduleDto) {
+    const { agenda, date, shift } = await this.agendaOf(user, query);
+    const limit = query.limit ?? PAGE_SIZE;
+    return {
+      date,
+      shift,
+      summary: agenda.summary,
+      shifts: agenda.shifts,
+      cards: agenda.cards.map(({ items, ...card }) => {
+        const page = pageOf(items, 0, limit);
+        return {
+          ...card,
+          total: items.length,
+          appointments: page.items,
+          hasMore: page.hasMore,
+        };
+      }),
+    };
+  }
+
+  /** Las citas siguientes de UNA tarjeta, con el mismo filtro. */
+  async schedulePage(
+    user: AuthenticatedUser,
+    professionalId: string,
+    query: SchedulePageDto,
+  ) {
+    const exists = await this.manager.existsBy(Professional, {
+      id: professionalId,
+      businessId: requireBusiness(user),
+    });
+    if (!exists) throw new NotFoundException(PROFESSIONAL_NOT_FOUND);
+    const { agenda } = await this.agendaOf(user, query);
+    const items =
+      agenda.cards.find((c) => c.professionalId === professionalId)?.items ??
+      [];
+    const offset = query.offset ?? 0;
+    const limit = query.limit ?? PAGE_SIZE;
+    return {
+      professionalId,
+      offset,
+      limit,
+      total: items.length,
+      ...pageOf(items, offset, limit),
+    };
+  }
+
+  private async agendaOf(user: AuthenticatedUser, query: ScheduleDto) {
     const scope = await this.scopeOf(user);
+    const { date } = query;
     ensureValidDate(date);
+    const shift = query.shift ?? Shift.MORNING;
     const [settings, appointments, professionals] = await Promise.all([
       this.settingsService.ofBusiness(scope.businessId),
       this.appointmentRepository.find({
@@ -470,9 +681,8 @@ export class AppointmentsService {
       date,
     );
 
-    const attending = professionals.filter((p) => !whyNotAttending(placeOf(p)));
-    const attendingIds = new Set(attending.map((p) => p.id));
-    const doctors: ScheduleDoctor[] = attending
+    const doctors: ScheduleDoctor[] = professionals
+      .filter((p) => !whyNotAttending(placeOf(p)))
       .filter((p) => p.service?.queueMode === QueueMode.BY_PROFESSIONAL)
       .map((p) => ({
         professionalId: p.id,
@@ -482,14 +692,14 @@ export class AppointmentsService {
         service: p.service?.name ?? '',
         officeId: p.office?.id ?? null,
         office: p.office?.name ?? null,
+        officeServiceId: p.office?.serviceId ?? null,
         officeService: p.office?.service?.name ?? null,
         officeNumber: p.office ? effectiveNumber(p.office) : null,
         temporary: temporary.has(p.id),
       }));
 
-    const visible = appointments.filter((a) =>
-      attendingIds.has(a.professionalId),
-    );
+    const doctorIds = new Set(doctors.map((d) => d.professionalId));
+    const visible = appointments.filter((a) => doctorIds.has(a.professionalId));
     const professionalNames = new Map(professionals.map((p) => [p.id, p.name]));
     const userIds = [
       ...new Set(visible.map((a) => a.reassignedBy).filter((id) => id)),
@@ -501,19 +711,29 @@ export class AppointmentsService {
         })
       : [];
     const userNames = new Map(users.map((u) => [u.id, u.fullName]));
+    const tickets = await this.tickets.currentOf(
+      scope.businessId,
+      visible
+        .filter((a) => a.status !== AppointmentStatus.SCHEDULED)
+        .map((a) => a.id),
+    );
 
     const items = visible.map((a) => {
       const shown = toPublicAppointment(a, scope.timeZone);
+      const ticket = tickets.get(a.id);
       return {
         professionalId: a.professionalId,
         time: shown.time,
+        patientName: a.patientName,
+        patientDocument: a.patientDocument,
+        status: a.status,
         value: {
           ...shown,
-          // ARRIVED depende de su turno: llega con el módulo 6.
-          cannotMoveReason:
-            a.status === AppointmentStatus.ARRIVED
-              ? null
-              : whyNotChangeProfessional(a.status, null),
+          ticket: ticket ? toPublicTicket(ticket, scope.timeZone) : null,
+          cannotMoveReason: whyNotChangeProfessional(
+            a.status,
+            ticket ? this.ticketMove(ticket, professionalNames) : null,
+          ),
           previousProfessionalName: a.previousProfessionalId
             ? (professionalNames.get(a.previousProfessionalId) ?? null)
             : null,
@@ -524,18 +744,14 @@ export class AppointmentsService {
       };
     });
 
-    const { blocks, outsideHours } = buildSchedule({
+    const agenda = buildAgenda({
       hours: settings,
       appointmentMinutes: settings.appointmentMinutes,
       doctors,
       items,
+      filter: { shift, q: query.q, serviceId: query.serviceId },
     });
-    return {
-      date,
-      appointmentMinutes: settings.appointmentMinutes,
-      blocks,
-      outsideHours,
-    };
+    return { agenda, date, shift };
   }
 
   /** Qué jornada trabaja HOY cada médico, por sus citas vivas de hoy. */
@@ -769,24 +985,98 @@ export class AppointmentsService {
   }
 
   /**
-   * El turno del paciente que ya llegó (módulo 6): si sigue en espera se va
-   * con él al cambiar de profesional. Hoy no hay turnos ni citas ARRIVED.
+   * El turno vigente del paciente que ya llegó (SPEC-13): si sigue en espera
+   * se va con él al cambiar de profesional.
    */
-  private ticketToMove(appointment: Appointment): Promise<TicketToMove | null> {
-    void appointment;
-    return Promise.resolve(null);
+  private async ticketToMove(
+    appointment: Appointment,
+  ): Promise<(TicketToMove & { id: string }) | null> {
+    if (appointment.status !== AppointmentStatus.ARRIVED) return null;
+    const ticket = (
+      await this.tickets.currentOf(appointment.businessId, [appointment.id])
+    ).get(appointment.id);
+    if (!ticket) return null;
+    const caller = ticket.professionalId
+      ? await this.manager.findOne(Professional, {
+          where: { id: ticket.professionalId },
+          select: { id: true, name: true },
+        })
+      : null;
+    return {
+      id: ticket.id,
+      ...this.ticketMove(
+        ticket,
+        new Map(caller ? [[caller.id, caller.name]] : []),
+      ),
+    };
   }
 
-  private async attendingIds(
+  /** Lo que el cambio de profesional necesita saber del turno. */
+  private ticketMove(ticket: Ticket, names: Map<string, string>): TicketToMove {
+    return {
+      waiting: ticket.status === TicketStatus.WAITING,
+      calledBy: ticket.professionalId
+        ? (names.get(ticket.professionalId) ?? null)
+        : null,
+    };
+  }
+
+  /**
+   * Por qué el médico no puede atender hoy, dicho a él (entrada con PIN,
+   * SPEC-14); `null` si atiende. Con el consultorio del día.
+   */
+  async whyCannotAttend(
     businessId: string,
+    professionalId: string,
     date: string,
-  ): Promise<Set<string>> {
+  ): Promise<string | null> {
+    const [professional] = await this.professionalsInPlace(businessId, date, [
+      professionalId,
+    ]);
+    return this.whyNot(professional, 'attend');
+  }
+
+  /**
+   * El médico con su servicio y su consultorio de ESE día (aunque esté
+   * inactivo) y, si no atiende, por qué, dicho a él (SPEC-15).
+   */
+  async doctorOfDay(
+    businessId: string,
+    professionalId: string,
+    date: string,
+  ): Promise<{ professional: Professional | null; outOfUse: string | null }> {
+    const [professional] = await this.professionalsInPlace(businessId, date, [
+      professionalId,
+    ]);
+    return {
+      professional: professional ?? null,
+      outOfUse: this.whyNot(professional, 'attend'),
+    };
+  }
+
+  /** Los médicos que atienden ESE día (con su consultorio del día). La usa la carga. */
+  async attendingIds(businessId: string, date: string): Promise<Set<string>> {
     const professionals = await this.professionalsInPlace(businessId, date);
     return new Set(
       professionals
         .filter((p) => !whyNotAttending(placeOf(p)))
         .map((p) => p.id),
     );
+  }
+
+  /**
+   * Todos los médicos del negocio con su consultorio de ESE día y si atienden
+   * (SPEC-19: qué consultorios se ven y quién rotula la casilla libre).
+   */
+  async doctorsOfDay(
+    businessId: string,
+    date: string,
+  ): Promise<Array<{ professional: Professional; attends: boolean }>> {
+    const professionals = await this.professionalsInPlace(businessId, date);
+    return professionals.map((professional) => ({
+      professional,
+      attends: !whyNotAttending(placeOf(professional)),
+    }));
   }
 
   /** Con su servicio y el consultorio de ESE día. */

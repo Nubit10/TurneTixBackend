@@ -1,3 +1,4 @@
+import { ScreenGroupSpecialty } from '../screen-groups/entities/screen-group-specialty.entity';
 import {
   BadRequestException,
   Injectable,
@@ -35,6 +36,9 @@ const nameTaken = (name: string) =>
   `Ya existe una especialidad llamada "${sanitizeName(name)}" en este servicio.`;
 
 /** Catálogo de especialidades de cada servicio (SPEC-05). */
+
+const USED_BY_SCREEN =
+  'Esta especialidad no se puede borrar porque la usa un televisor.';
 @Injectable()
 export class SpecialtiesService {
   private readonly logger = new Logger(SpecialtiesService.name);
@@ -119,7 +123,7 @@ export class SpecialtiesService {
     const businessId = requireBusiness(user);
     // El nombre se lee antes de borrar, para que el apunte lo tenga.
     const specialty = await this.findInBusiness(businessId, id);
-    this.ensureCanBeDeleted(specialty);
+    await this.ensureCanBeDeleted(specialty);
 
     // Los médicos se cuentan en la misma transacción que el borrado; la FK
     // RESTRICT es el respaldo si alguien se lo asigna entre medias.
@@ -148,15 +152,20 @@ export class SpecialtiesService {
     return specialty;
   }
 
-  // --- Reglas que completan módulos posteriores (SPEC-05, tabla "Reglas que
-  // se activan con módulos posteriores"). Hoy no hay nada que contar. ---
+  // --- Reglas que completan módulos posteriores (SPEC-05): los grupos de TV
+  // (SPEC-21). ---
 
   /**
    * Televisores que la cubren (módulo 9: "…porque la usa un televisor.").
    * Los médicos (SPEC-06) se cuentan en `remove`, dentro de la transacción.
    */
-  private ensureCanBeDeleted(specialty: Specialty): void {
-    void specialty;
+  private async ensureCanBeDeleted(specialty: Specialty): Promise<void> {
+    if (
+      await this.specialtyRepository.manager.existsBy(ScreenGroupSpecialty, {
+        specialtyId: specialty.id,
+      })
+    )
+      throw new BadRequestException(USED_BY_SCREEN);
   }
 
   // ---

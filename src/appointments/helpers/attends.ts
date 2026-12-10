@@ -21,12 +21,16 @@ export interface ProfessionalInPlace {
   office: OfficePiece | null;
 }
 
-/** Quién lee el motivo: quien agenda, o admisiones con el paciente delante. */
-export type AttendUse = 'book' | 'admit';
+/**
+ * Quién lee el motivo: quien agenda, admisiones con el paciente delante, o el
+ * propio médico al entrar con su PIN (SPEC-14).
+ */
+export type AttendUse = 'book' | 'admit' | 'attend';
 
 const ENDING: Record<AttendUse, string> = {
   book: '.',
   admit: '; esta cita no se puede admisionar.',
+  attend: '. Habla con el administrador.',
 };
 
 function cause({
@@ -66,5 +70,8 @@ export function whyNotAttending(
   use: AttendUse = 'book',
 ): string | null {
   const found = cause(place);
-  return found ? `${found}${ENDING[use]}` : null;
+  if (!found) return null;
+  // Al médico se le habla de lo suyo: "Tu consultorio…".
+  const text = use === 'attend' ? found.replace(/^El /, 'Tu ') : found;
+  return `${text}${ENDING[use]}`;
 }
