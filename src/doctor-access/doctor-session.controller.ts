@@ -39,9 +39,10 @@ export class DoctorSessionController {
   @Get('session/lock')
   lock(
     @Headers(DEVICE_HEADER) device: string | undefined,
+    @Ip() ip: string,
     @Query('businessCode') businessCode?: string,
   ) {
-    return this.sessions.lock(deviceOf(device), businessCode);
+    return this.sessions.lock(deviceOf(device), ip || null, businessCode);
   }
 
   @Post('session')

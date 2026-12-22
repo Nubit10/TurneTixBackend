@@ -177,10 +177,11 @@ describe('Apuntes de cuentas', () => {
     id: 'u1',
     fullName: 'Ana Pérez',
     username: 'ana',
-    role: UserRole.OPERATOR,
+    role: UserRole.ADMISSIONS,
     area: null,
     isActive: true,
     sections: ['agenda'],
+    roomId: null,
   };
 
   it('editar con renombrado y contraseña deja tres apuntes y nunca la contraseña', () => {

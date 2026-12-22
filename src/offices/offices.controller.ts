@@ -27,13 +27,13 @@ export class OfficesController {
   constructor(private readonly officesService: OfficesService) {}
 
   @Get()
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS)
   findAll(@GetUser() user: AuthenticatedUser, @Query() query: ListOfficesDto) {
     return this.officesService.findAll(user, query);
   }
 
   @Get(':id')
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS)
   findOne(
     @GetUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

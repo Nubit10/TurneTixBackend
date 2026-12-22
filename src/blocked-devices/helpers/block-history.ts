@@ -10,6 +10,7 @@
  * En memoria, acotado (D1). Nunca el PIN ni el `X-Device-Id`: solo el código
  * corto del navegador. Todo por negocio. El tiempo se inyecta.
  */
+import { randomUUID } from 'node:crypto';
 import { lastOf, putRecent } from './bounded';
 import type { DeviceBlock } from './device-blocks';
 import type { Gate, Trace } from './device-trace';
@@ -67,6 +68,8 @@ export interface Failure {
 }
 
 interface DeviceAttempts extends Trace {
+  /** Al azar: distingue la fila en el panel sin enseñar el código (SPEC-42). */
+  key: string;
   businessId: string;
   gate: Gate;
   ip: string | null;
@@ -80,7 +83,8 @@ interface DeviceAttempts extends Trace {
   unlock: UnlockNote | null;
 }
 
-export interface AttemptRow extends Trace {
+export interface AttemptRow extends Omit<Trace, 'code'> {
+  key: string;
   gate: Gate;
   ip: string | null;
   ipCount: number;
@@ -166,6 +170,7 @@ export class PinAttempts {
     );
     const device: DeviceAttempts = this.devices.get(key) ?? {
       ...failure.trace,
+      key: randomUUID(),
       businessId: failure.businessId,
       gate: failure.gate,
       ip: null,
@@ -245,9 +250,9 @@ export class PinAttempts {
         ? d.enteredAfter
         : null;
     return {
+      key: d.key,
       gate: d.gate,
       device: d.device,
-      code: d.code,
       network: d.network,
       location: d.location,
       ip: d.ip,

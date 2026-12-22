@@ -10,7 +10,9 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { User } from '../../auth/entities/user.entity';
 import { normalizedName } from '../../common/helpers/normalized-name';
+import { Room } from '../../rooms/entities/room.entity';
 import { Service } from '../../services/entities/service.entity';
 
 export const OFFICE_NAME_UNIQUE = 'offices_business_name_unique';
@@ -25,6 +27,7 @@ export const OFFICE_NAME_UNIQUE = 'offices_business_name_unique';
   unique: true,
 })
 @Index(['serviceId'])
+@Index('offices_assigned_user_unique', ['assignedUserId'], { unique: true })
 export class Office {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -49,9 +52,42 @@ export class Office {
   @Column('bool', { default: true })
   isActive: boolean;
 
+  /**
+   * La sala del consultorio (SPEC-38, D3: una sola): los televisores que
+   * muestran "su sala" lo muestran. Una VENTANILLA DE ADMISIÓN (SPEC-36) es un
+   * consultorio del servicio Admisiones con sala.
+   */
+  @Column('uuid', { nullable: true })
+  roomId: string | null;
+
+  @ManyToOne(() => Room, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'roomId' })
+  room?: Room | null;
+
+  /**
+   * SPEC-44: la admisionista que atiende esta ventanilla. Una persona, una
+   * ventanilla. Solo la usan las ventanillas de admisión.
+   */
+  @Column('uuid', { nullable: true })
+  assignedUserId: string | null;
+
+  @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({
+    name: 'assignedUserId',
+    foreignKeyConstraintName: 'offices_assigned_user_fk',
+  })
+  assignedUser?: User | null;
+
   /** Número en pantalla puesto A MANO (1–999). Manda sobre el del nombre. */
   @Column('int', { nullable: true })
   number: number | null;
+
+  /**
+   * SPEC-43: el nombre que ve y oye el paciente en lugar del número. Nunca
+   * sirve para reconocerlo al cargar la agenda, y la carga no lo toca.
+   */
+  @Column('text', { nullable: true })
+  screenName: string | null;
 
   /** Cómo lo nombra el reporte de citas. Solo lo escribe la carga (módulo 5). */
   @Column('text', { nullable: true })

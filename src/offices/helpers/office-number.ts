@@ -42,11 +42,27 @@ export function effectiveNumber(office: {
   return office.number ?? numberFromName(office.name);
 }
 
-/** Como lo lee el médico: "Consultorio N", o el nombre si no hay número. */
-export function officeLabel(office: {
+interface ShownOffice {
   name: string;
   number?: number | null;
-}): string {
-  const number = effectiveNumber(office);
-  return number === null ? office.name : `Consultorio ${number}`;
+  screenName?: string | null;
+}
+
+/**
+ * SPEC-43: lo que ve y oye el PACIENTE. Con nombre en pantalla, ese y ningún
+ * número. El personal y la carga de la agenda usan `name` y `effectiveNumber`.
+ */
+export function officeOnScreen(office: ShownOffice): {
+  name: string;
+  number: number | null;
+} {
+  return office.screenName
+    ? { name: office.screenName, number: null }
+    : { name: office.name, number: effectiveNumber(office) };
+}
+
+/** El rótulo: "Consultorio N"; sin número, el nombre (el de pantalla si tiene). */
+export function officeLabel(office: ShownOffice): string {
+  const { name, number } = officeOnScreen(office);
+  return number === null ? name : `Consultorio ${number}`;
 }

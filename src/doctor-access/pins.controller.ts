@@ -15,7 +15,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { RequireSection } from '../auth/decorators/require-section.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { PinStateDto, WritePinDto } from './dto/pin.dto';
+import { PinStateDto } from './dto/pin.dto';
 import { PIN_SECTION, PinsService } from './pins.service';
 
 /** "PIN de médicos" (SPEC-14). Cambiar el PIN pide además la llave de acción. */
@@ -40,15 +40,18 @@ export class PinsController {
     return this.pinsService.draw(user, id, ip || null);
   }
 
+  /** SPEC-37 D3: 410, el PIN lo sortea el sistema. */
   @Put('professionals/:id/pin')
   @RequireSection(PIN_SECTION)
-  write(
-    @GetUser() user: AuthenticatedUser,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: WritePinDto,
-    @Ip() ip: string,
-  ) {
-    return this.pinsService.write(user, id, dto.pin.trim(), ip || null);
+  write() {
+    return this.pinsService.write();
+  }
+
+  /** SPEC-37 regla 11: "Generar los PIN nuevos" para los que tienen el viejo. */
+  @Post('professional-pins/upgrade')
+  @RequireSection(PIN_SECTION)
+  upgradeAll(@GetUser() user: AuthenticatedUser, @Ip() ip: string) {
+    return this.pinsService.upgradeAll(user, ip || null);
   }
 
   @Patch('professionals/:id/pin')

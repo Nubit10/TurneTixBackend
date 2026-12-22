@@ -43,6 +43,7 @@ function setup(duration: number, count = 0) {
     save,
     manager: {
       findOneByOrFail: () => Promise.resolve({ name: 'N', code: 'n' }),
+      find: () => Promise.resolve([]),
     },
   };
   const records = { record: () => Promise.resolve() };

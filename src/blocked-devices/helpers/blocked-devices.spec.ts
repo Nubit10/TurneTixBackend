@@ -197,7 +197,10 @@ describe('intentos por equipo', () => {
       { businessId: 'b1', from: 0, limit: 100 },
       3 * MIN,
     );
-    expect(rows.map((r) => r.code)).toEqual(['ZZZ999', 'ABC123']);
+    expect(rows.map((r) => r.lastAttempt)).toEqual([2 * MIN, MIN]);
+    // SPEC-42: cada equipo con su clave al azar, sin el código del navegador.
+    expect(rows[0].key).not.toBe(rows[1].key);
+    expect(JSON.stringify(rows)).not.toMatch(/ABC123|ZZZ999/);
     expect(rows[1]).toMatchObject({
       failedAttempts: 2,
       ip: '10.0.0.6',

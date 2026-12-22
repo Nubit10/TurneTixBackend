@@ -1,6 +1,7 @@
+import { ticketIdentity } from './helpers/ticket-order';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { Appointment } from '../appointments/entities/appointment.entity';
 import { wallClockOf } from '../appointments/helpers/local-time';
 import { assertAnySection } from '../auth/helpers/section-access';
@@ -9,7 +10,7 @@ import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interfa
 import { Business } from '../businesses/entities/business.entity';
 import { OfficeAssignmentsService } from '../office-assignments/office-assignments.service';
 import { Office } from '../offices/entities/office.entity';
-import { effectiveNumber } from '../offices/helpers/office-number';
+import { officeOnScreen } from '../offices/helpers/office-number';
 import { Professional } from '../professionals/entities/professional.entity';
 import { Service } from '../services/entities/service.entity';
 import { Ticket } from './entities/ticket.entity';
@@ -17,7 +18,6 @@ import {
   ahead,
   currentTicketOf,
   missedAppointment,
-  nextCode,
   queueKeyOnArrival,
   ticketOrder,
 } from './helpers/queue';
@@ -30,11 +30,14 @@ export const TICKET_NOT_FOUND = 'El turno indicado no existe.';
 /** Quien registra llegadas: admisiones, Citas o la Agenda (como el monolito). */
 export const ARRIVAL_SECTIONS = ['arrivals', 'appointments', 'agenda'] as const;
 
+/** Quien entrega turnos de ventanilla (SPEC-28): también reimprime su comprobante. */
+export const WALK_IN_SECTION = 'walk-in';
+
 /** El turno tal como lo ve una pantalla con sesión. */
 export function toPublicTicket(ticket: Ticket, timeZone: string) {
   return {
     id: ticket.id,
-    code: ticket.code,
+    ...ticketIdentity(ticket),
     status: ticket.status,
     date: ticket.date,
     serviceId: ticket.serviceId,
@@ -72,45 +75,28 @@ export class TicketsService {
 
   /**
    * El turno que nace de una llegada. Dentro de la transacción y con el
-   * candado del médico ya tomado; el del código lo toma aquí.
+   * candado del médico ya tomado.
    */
   async createOnArrival(
     manager: EntityManager,
     appointment: Appointment,
-    prefix: string,
   ): Promise<Ticket> {
     const { businessId, date, professionalId } = appointment;
-    await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-      `tickets:code:${businessId}:${date}:${prefix}`,
-    ]);
-    const [used, waiting] = await Promise.all([
-      manager
-        .createQueryBuilder(Ticket, 't')
-        .select('t.code', 'code')
-        .where('t.businessId = :businessId', { businessId })
-        .andWhere('t.date = :date', { date })
-        .andWhere('t.code LIKE :start', { start: `${prefix}-%` })
-        .getRawMany<{ code: string }>(),
-      manager.find(Ticket, {
-        where: {
-          businessId,
-          date,
-          professionalId,
-          status: TicketStatus.WAITING,
-        },
-        select: { queueKey: true, appointmentAt: true, arrivedAt: true },
-      }),
-    ]);
+    const waiting = await manager.find(Ticket, {
+      where: {
+        businessId,
+        date,
+        professionalId,
+        status: TicketStatus.WAITING,
+      },
+      select: { queueKey: true, appointmentAt: true, arrivedAt: true },
+    });
     // La llegada y el puesto, del MISMO instante: si no, la marca "tarde"
     // podría contradecir el puesto.
     const arrivedAt = new Date();
     return manager.save(
       manager.create(Ticket, {
         businessId,
-        code: nextCode(
-          prefix,
-          used.map((u) => u.code),
-        ),
         serviceId: appointment.serviceId,
         status: TicketStatus.WAITING,
         date,
@@ -126,6 +112,99 @@ export class TicketsService {
         patientName: appointment.patientName,
       }),
     );
+  }
+
+  /**
+   * El turno de ventanilla (SPEC-28): sin cita ni médico, en la fila
+   * compartida del servicio por orden de entrega (`queueKey` = la entrega).
+   */
+  async createWalkIn(
+    manager: EntityManager,
+    input: {
+      businessId: string;
+      date: string;
+      service: Service;
+      /**
+       * La persona, siempre (SPEC-42), y quién lo registró. SPEC-36: el turno
+       * de admisión lleva además su sala.
+       */
+      person: Pick<
+        Ticket,
+        'patientName' | 'patientFirstName' | 'roomId' | 'registeredBy'
+      >;
+    },
+  ): Promise<Ticket> {
+    const { businessId, date, service } = input;
+    const arrivedAt = new Date();
+    return manager.save(
+      manager.create(Ticket, {
+        businessId,
+        serviceId: service.id,
+        status: TicketStatus.WAITING,
+        date,
+        arrivedAt,
+        queueKey: arrivedAt,
+        appointmentId: null,
+        professionalId: null,
+        appointmentAt: null,
+        ...input.person,
+      }),
+    );
+  }
+
+  /**
+   * SPEC-41: el turno en la fila del MÉDICO de quien viene de admisiones: sin
+   * cita, con su nombre y con la hora del envío como su lugar (`queueKey`).
+   * Con el candado del médico ya tomado.
+   */
+  async createReferred(
+    manager: EntityManager,
+    input: {
+      from: Ticket;
+      professionalId: string;
+      service: Service;
+      registeredBy: string;
+    },
+  ): Promise<Ticket> {
+    const { from, professionalId, service } = input;
+    const { businessId, date } = from;
+    const now = new Date();
+    return manager.save(
+      manager.create(Ticket, {
+        businessId,
+        serviceId: service.id,
+        status: TicketStatus.WAITING,
+        date,
+        arrivedAt: now,
+        queueKey: now,
+        appointmentId: null,
+        professionalId,
+        appointmentAt: null,
+        patientName: from.patientName,
+        patientFirstName: from.patientFirstName,
+        registeredBy: input.registeredBy,
+        referredFromId: from.id,
+      }),
+    );
+  }
+
+  /** La fila compartida de hoy de un servicio (SPEC-28), en orden de entrega. */
+  async sharedQueueOf(
+    businessId: string,
+    serviceId: string,
+    date: string,
+    manager: EntityManager = this.manager,
+  ): Promise<Ticket[]> {
+    const waiting = await manager.find(Ticket, {
+      where: {
+        businessId,
+        serviceId,
+        professionalId: IsNull(),
+        date,
+        status: TicketStatus.WAITING,
+      },
+    });
+    return waiting.sort(ticketOrder);
   }
 
   /**
@@ -175,7 +254,7 @@ export class TicketsService {
     return currentTicketOf(tickets);
   }
 
-  /** Se va con su cita a otro médico SOLO si sigue en espera; conserva código y puesto. */
+  /** Se va con su cita a otro médico SOLO si sigue en espera; conserva su puesto. */
   async moveWaiting(
     manager: EntityManager,
     ticketId: string,
@@ -219,7 +298,7 @@ export class TicketsService {
 
   /** `GET /tickets/:id/receipt`. */
   async receiptFor(user: AuthenticatedUser, id: string) {
-    assertAnySection(user, ...ARRIVAL_SECTIONS);
+    assertAnySection(user, ...ARRIVAL_SECTIONS, WALK_IN_SECTION);
     const businessId = requireBusiness(user);
     const { timeZone } = await this.manager.findOneOrFail(Business, {
       where: { id: businessId },
@@ -256,19 +335,23 @@ export class TicketsService {
       ? await this.manager.findOneBy(Office, { id: officeId, businessId })
       : null;
     const queue =
-      ticket.status === TicketStatus.WAITING && ticket.professionalId
-        ? await this.queueOf(businessId, ticket.professionalId, ticket.date)
-        : [];
+      ticket.status !== TicketStatus.WAITING
+        ? []
+        : ticket.professionalId
+          ? await this.queueOf(businessId, ticket.professionalId, ticket.date)
+          : await this.sharedQueueOf(businessId, ticket.serviceId, ticket.date);
     const shown = toPublicTicket(ticket, timeZone);
+    // SPEC-43: el paciente lee en el papel lo mismo que en la pantalla.
+    const place = office ? officeOnScreen(office) : null;
     return {
       ticketId: ticket.id,
-      code: ticket.code,
+      ...ticketIdentity(ticket),
       service: service?.name ?? null,
       professional: professional?.name ?? null,
       professionalId: ticket.professionalId,
       officeId: office?.id ?? null,
-      office: office?.name ?? null,
-      officeNumber: office ? effectiveNumber(office) : null,
+      office: place?.name ?? null,
+      officeNumber: place?.number ?? null,
       appointmentTime: shown.appointmentTime,
       patientName: ticket.patientName,
       ticketStatus: ticket.status,

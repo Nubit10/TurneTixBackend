@@ -6,12 +6,26 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { randomBytes } from 'node:crypto';
+import { EntityManager, In, Not, Repository } from 'typeorm';
+import { UserReferralOffice } from '../auth/entities/user-referral-office.entity';
 import { User } from '../auth/entities/user.entity';
 import { hashPassword } from '../auth/helpers/passwords';
 import { toPublicUser } from '../auth/helpers/public-user';
+import { AuthSource } from '../auth/interfaces/auth-source';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { UserRole } from '../auth/interfaces/user-role';
+import { IdentityVerifierService } from '../identity-providers/identity-verifier.service';
+import { sectionsOfRole } from '../auth/interfaces/sections';
+import {
+  BUSINESS_ROLES,
+  ROLE_INFO,
+  ROOM_ROLES,
+  UserRole,
+} from '../auth/interfaces/user-role';
+import { Office } from '../offices/entities/office.entity';
+import { effectiveNumber } from '../offices/helpers/office-number';
+import { QueueMode } from '../services/interfaces/queue-mode';
+import { Room } from '../rooms/entities/room.entity';
 import { PaginationDto } from '../common/dtos/pagination.dto';
 import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { SecurityEventSignature } from '../security/interfaces/security-events';
@@ -28,6 +42,7 @@ import {
 import {
   Actor,
   checkCreate,
+  checkKeepsALocalAdmin,
   checkKeepsAnAdmin,
   checkUpdate,
   Rejection,
@@ -41,20 +56,31 @@ export class UsersService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly securityEvents: SecurityEventsService,
+    private readonly identityVerifier: IdentityVerifierService,
   ) {}
 
   async findAll(businessId: string, { limit = 50, offset = 0 }: PaginationDto) {
     const users = await this.userRepository.find({
       where: { businessId },
+      relations: { room: true },
       order: { fullName: 'ASC' },
       take: limit,
       skip: offset,
     });
-    return users.map(toPublicUser);
+    const offices = await this.referralOfficesOf(users.map((u) => u.id));
+    return users.map((u) => ({
+      ...toPublicUser(u),
+      referralOffices: (offices.get(u.id) ?? []).map(toReferralOffice),
+    }));
   }
 
   async findOne(businessId: string, id: string) {
-    return toPublicUser(await this.findInBusiness(businessId, id));
+    const user = await this.findInBusiness(businessId, id);
+    const offices = await this.referralOfficesOf([id]);
+    return {
+      ...toPublicUser(user),
+      referralOffices: (offices.get(id) ?? []).map(toReferralOffice),
+    };
   }
 
   async create(
@@ -65,6 +91,12 @@ export class UsersService {
     const businessId = this.requireBusiness(actor);
     const sections =
       dto.role === UserRole.ADMIN ? null : (dto.sections ?? null);
+    const roomId = await this.roomFor(businessId, dto.role, dto.roomId);
+    const referralOfficeIds = await this.referralsFor(
+      businessId,
+      dto.role,
+      dto.referralOfficeIds,
+    );
 
     const signature = this.signature(actor, ip);
     const rejection = checkCreate(this.toActor(actor), {
@@ -79,6 +111,11 @@ export class UsersService {
       this.throwIfRejected(rejection);
     }
     await this.ensureUsernameFree(dto.username);
+    const authSource = dto.authSource ?? AuthSource.LOCAL;
+    const external = authSource === AuthSource.EXTERNAL;
+    await this.checkAuthSource(businessId, authSource, dto);
+    if (!external && dto.password === undefined)
+      throw new BadRequestException('La contraseña es obligatoria.');
 
     try {
       const user = this.userRepository.create({
@@ -87,12 +124,24 @@ export class UsersService {
         username: dto.username,
         role: dto.role,
         area: dto.area ?? null,
-        sections,
-        password: await hashPassword(dto.password),
+        // El portero no guarda lista: lo suyo sale de PORTER_SECTIONS.
+        sections: dto.role === UserRole.PORTER ? null : sections,
+        roomId,
+        authSource,
+        externalUsername: external ? (dto.externalUsername ?? null) : null,
+        password: external
+          ? await unusablePassword()
+          : await hashPassword(dto.password!),
       });
-      await this.userRepository.save(user);
-      await this.securityEvents.recordMany([creationNote(user)], signature);
-      return toPublicUser(user);
+      await this.userRepository.manager.transaction(async (m) => {
+        await m.save(user);
+        await this.writeReferrals(m, user.id, referralOfficeIds);
+      });
+      await this.securityEvents.recordMany(
+        [creationNote({ ...user, referralOfficeIds })],
+        signature,
+      );
+      return this.findOne(businessId, user.id);
     } catch (error) {
       handleDBErrors(error, this.logger);
     }
@@ -120,13 +169,15 @@ export class UsersService {
       sections,
       password: dto.password,
       isActive: dto.isActive,
+      authSource: dto.authSource,
     };
 
     const signature = this.signature(actor, ip);
     const accounts = await this.userRepository.find({ where: { businessId } });
     const rejection =
       checkUpdate(this.toActor(actor), target, change) ??
-      checkKeepsAnAdmin(target, change, accounts);
+      checkKeepsAnAdmin(target, change, accounts) ??
+      checkKeepsALocalAdmin(target, change, accounts);
     if (rejection) {
       await this.securityEvents.recordMany(
         [rejectedEditNote(target, rejection.reason)],
@@ -152,7 +203,34 @@ export class UsersService {
       }
     }
 
-    const before = { ...target };
+    // SPEC-33: de dónde valida la contraseña.
+    const resultingSource = dto.authSource ?? target.authSource;
+    await this.checkAuthSource(businessId, resultingSource, dto);
+    const toExternal =
+      target.authSource !== AuthSource.EXTERNAL &&
+      resultingSource === AuthSource.EXTERNAL;
+    const toLocal =
+      target.authSource === AuthSource.EXTERNAL &&
+      resultingSource === AuthSource.LOCAL;
+    if (toLocal && dto.password === undefined)
+      throw new BadRequestException(
+        'Para que entre con contraseña de DigiTurno, escribe una contraseña.',
+      );
+
+    // SPEC-41: con otro rol se quedan vacíos; sin mandarlos, los que tenía.
+    const hadReferrals = (
+      (await this.referralOfficesOf([target.id])).get(target.id) ?? []
+    ).map((o) => o.id);
+    const referralOfficeIds =
+      resultingRole === UserRole.ADMISSIONS && !dto.referralOfficeIds
+        ? hadReferrals
+        : await this.referralsFor(
+            businessId,
+            resultingRole,
+            dto.referralOfficeIds,
+          );
+
+    const before = { ...target, referralOfficeIds: hadReferrals };
     const passwordChanged = dto.password !== undefined;
 
     if (dto.fullName !== undefined) target.fullName = dto.fullName;
@@ -160,7 +238,22 @@ export class UsersService {
     if (dto.area !== undefined) target.area = dto.area;
     if (dto.role !== undefined) target.role = dto.role;
     if (sections !== undefined) target.sections = sections;
+    if (target.role === UserRole.PORTER) target.sections = null;
+    // SPEC-36: la sala, solo de admisionista y portero; al administrador se le quita.
+    if (target.role === UserRole.ADMIN) target.roomId = null;
+    else if (dto.roomId !== undefined)
+      target.roomId = await this.roomFor(businessId, target.role, dto.roomId);
+    delete target.room;
     if (dto.isActive !== undefined) target.isActive = dto.isActive;
+    target.authSource = resultingSource;
+    if (resultingSource === AuthSource.LOCAL) target.externalUsername = null;
+    else if (dto.externalUsername !== undefined)
+      target.externalUsername = dto.externalUsername;
+    if (toExternal) {
+      // DigiTurno deja de tener contraseña para ella; las sesiones abiertas caen.
+      target.password = await unusablePassword();
+      target.credentialsVersion++;
+    }
     if (dto.password !== undefined) {
       target.password = await hashPassword(dto.password);
       // Las sesiones abiertas de esa cuenta dejan de valer.
@@ -168,20 +261,158 @@ export class UsersService {
     }
 
     try {
-      await this.userRepository.save(target);
+      await this.userRepository.manager.transaction(async (m) => {
+        await m.save(target);
+        await this.writeReferrals(m, target.id, referralOfficeIds);
+        await this.releaseDesk(m, target);
+      });
       await this.securityEvents.recordMany(
-        editNotes(before, target, passwordChanged),
+        editNotes(before, { ...target, referralOfficeIds }, passwordChanged),
         signature,
       );
-      return toPublicUser(target);
+      return this.findOne(businessId, target.id);
     } catch (error) {
       handleDBErrors(error, this.logger);
     }
   }
 
+  /** SPEC-36: los roles de un negocio, para pintar las tarjetas de rol. */
+  roles() {
+    return BUSINESS_ROLES.map((role) => ({
+      role,
+      ...ROLE_INFO[role],
+      usesRoom: ROOM_ROLES.includes(role),
+      // SPEC-41: a este rol se le asignan consultorios (`referralOfficeIds`).
+      usesReferralOffices: role === UserRole.ADMISSIONS,
+      defaultSections:
+        role === UserRole.ADMIN
+          ? []
+          : sectionsOfRole(role)
+              .filter((s) => !s.adminOnly && !s.isAction)
+              .map((s) => s.key),
+    }));
+  }
+
+  /**
+   * SPEC-33: una cuenta EXTERNAL no lleva contraseña de aquí y necesita el
+   * proveedor del negocio configurado; una LOCAL no lleva usuario externo.
+   */
+  private async checkAuthSource(
+    businessId: string,
+    source: AuthSource,
+    dto: { password?: string; externalUsername?: string | null },
+  ) {
+    if (source === AuthSource.LOCAL) {
+      if (dto.externalUsername)
+        throw new BadRequestException(
+          'El usuario del otro sistema solo aplica a cuentas que entran con el sistema del negocio.',
+        );
+      return;
+    }
+    const provider = await this.identityVerifier.findOf(businessId);
+    if (!provider)
+      throw new BadRequestException(
+        'Primero configura el inicio de sesión con el sistema del negocio (Integraciones → Inicio de sesión).',
+      );
+    if (dto.password !== undefined)
+      throw new BadRequestException(
+        `Esta cuenta entra con ${provider.displayName}: no lleva contraseña de DigiTurno.`,
+      );
+  }
+
+  /** Usuario → sus consultorios (SPEC-41), por nombre. */
+  private async referralOfficesOf(userIds: string[]) {
+    const out = new Map<string, Office[]>();
+    if (userIds.length === 0) return out;
+    const rows = await this.userRepository.manager.find(UserReferralOffice, {
+      where: { userId: In(userIds) },
+      relations: { office: true },
+      order: { office: { name: 'ASC' } },
+    });
+    for (const r of rows)
+      out.set(r.userId, [...(out.get(r.userId) ?? []), r.office!]);
+    return out;
+  }
+
+  /**
+   * SPEC-41: los consultorios a los que envía una admisionista: de ESTE
+   * negocio y donde atienda un médico. Con otro rol, ninguno.
+   */
+  private async referralsFor(
+    businessId: string,
+    role: UserRole,
+    officeIds: string[] | null | undefined,
+  ): Promise<string[]> {
+    if (role !== UserRole.ADMISSIONS || !officeIds?.length) return [];
+    const offices = await this.userRepository.manager.find(Office, {
+      where: { businessId, id: In(officeIds) },
+      relations: { service: true },
+    });
+    if (offices.length !== new Set(officeIds).size)
+      throw new BadRequestException(
+        'Uno de los consultorios elegidos no existe. Recarga la página.',
+      );
+    const wrong = offices.find(
+      (o) => o.service?.queueMode === QueueMode.SHARED,
+    );
+    if (wrong)
+      throw new BadRequestException(
+        `${wrong.name} es una ventanilla: solo se puede enviar a consultorios donde atiende un médico.`,
+      );
+    return offices.map((o) => o.id);
+  }
+
+  /** Los reemplaza, dentro de la transacción de quien guarda la cuenta. */
+  private async writeReferrals(
+    m: EntityManager,
+    userId: string,
+    officeIds: string[],
+  ) {
+    await m.delete(UserReferralOffice, { userId });
+    if (officeIds.length)
+      await m.insert(
+        UserReferralOffice,
+        officeIds.map((officeId) => ({ userId, officeId })),
+      );
+  }
+
+  /**
+   * SPEC-44, regla 6: apagada, con otro rol o en otra sala, ya no atiende la
+   * ventanilla que tenía asignada.
+   */
+  private async releaseDesk(m: EntityManager, user: User) {
+    const keeps = user.role === UserRole.ADMISSIONS && user.isActive;
+    await m.update(
+      Office,
+      {
+        assignedUserId: user.id,
+        ...(keeps && user.roomId ? { roomId: Not(user.roomId) } : {}),
+      },
+      { assignedUserId: null },
+    );
+  }
+
+  /** SPEC-36: la sala de una admisionista o portero, de ESTE negocio; otro rol, null. */
+  private async roomFor(
+    businessId: string,
+    role: UserRole,
+    roomId: string | null | undefined,
+  ): Promise<string | null> {
+    if (!ROOM_ROLES.includes(role) || !roomId) return null;
+    const exists = await this.userRepository.manager.existsBy(Room, {
+      id: roomId,
+      businessId,
+    });
+    if (!exists) throw new BadRequestException('La sala elegida no existe.');
+    return roomId;
+  }
+
   /** Un id de otro negocio responde 404, no 403: no se delata que existe. */
   private async findInBusiness(businessId: string, id: string) {
-    const user = await this.userRepository.findOneBy({ id, businessId });
+    const user = await this.userRepository.findOne({
+      where: { id, businessId },
+      relations: { room: true },
+    });
     if (!user) throw new NotFoundException('El usuario indicado no existe.');
     return user;
   }
@@ -228,4 +459,15 @@ export class UsersService {
       ? new ForbiddenException(rejection.reason)
       : new BadRequestException(rejection.reason);
   }
+}
+
+const toReferralOffice = (o: Office) => ({
+  id: o.id,
+  name: o.name,
+  number: effectiveNumber(o),
+});
+
+/** Un hash de una contraseña al azar que nadie conoce (cuentas EXTERNAL). */
+async function unusablePassword(): Promise<string> {
+  return hashPassword(randomBytes(32).toString('base64url'));
 }

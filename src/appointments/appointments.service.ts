@@ -26,7 +26,6 @@ import { PROFESSIONAL_NOT_FOUND } from '../professionals/professionals.service';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
 import { QueueMode } from '../services/interfaces/queue-mode';
-import { Service } from '../services/entities/service.entity';
 import { SettingsService } from '../settings/settings.service';
 import { Ticket } from '../tickets/entities/ticket.entity';
 import { TicketStatus } from '../tickets/interfaces/ticket-status';
@@ -434,9 +433,6 @@ export class AppointmentsService {
       today,
     );
     rejectIf(this.whyNot(professional, 'admit'));
-    const service = await this.manager.findOneByOrFail(Service, {
-      id: appointment.serviceId,
-    });
 
     const { ticket, created } = await this.manager.transaction(
       async (manager) => {
@@ -458,11 +454,7 @@ export class AppointmentsService {
         );
         if (marked.affected)
           return {
-            ticket: await this.tickets.createOnArrival(
-              manager,
-              appointment,
-              service.prefix,
-            ),
+            ticket: await this.tickets.createOnArrival(manager, appointment),
             created: true,
           };
         // No avanzó: otra petición la registró (su turno), o la cita cambió
@@ -486,7 +478,7 @@ export class AppointmentsService {
     );
 
     if (created) {
-      await this.record(user, ip, EVENTS.LLEGADA_REGISTRADA, ticket.code, {
+      await this.record(user, ip, EVENTS.LLEGADA_REGISTRADA, ticket.id, {
         appointmentId: id,
         professionalId: ticket.professionalId,
       });
@@ -596,7 +588,6 @@ export class AppointmentsService {
         return {
           ...toPublicAppointment(a, scope.timeZone),
           cannotAdmitReason: this.whyNot(p, 'admit'),
-          ticketCode: ticket?.code ?? null,
           ticket: ticket ? toPublicTicket(ticket, scope.timeZone) : null,
         };
       }),

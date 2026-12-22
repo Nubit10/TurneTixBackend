@@ -47,6 +47,29 @@ const SAVE_RULES: Readonly<Record<string, (detail: Detail) => boolean>> = {
   // SPEC-27: sacar varios días de pacientes es una extracción (solo se
   // registra cuando abarca más de un día).
   [EVENTS.HISTORICO_CONSULTADO]: ALWAYS,
+  // SPEC-28: quién entregó un turno de ventanilla (nace sin cita: sin esto
+  // no queda nadie detrás).
+  [EVENTS.TURNO_GENERADO]: (detail) => detail?.origen === 'ventanilla',
+  // SPEC-36: quién registró a una persona (nace sin cita), quién la anuló,
+  // quién llamó fuera del orden de llegada, y las ventanillas de las salas.
+  [EVENTS.ADMISION_REGISTRADA]: ALWAYS,
+  [EVENTS.ADMISION_EDITADA]: ALWAYS,
+  [EVENTS.ADMISION_ANULADA]: ALWAYS,
+  [EVENTS.ADMISION_LLAMADA]: (detail) => detail?.fueraDeOrden === true,
+  // SPEC-41: quién la puso en la fila de un médico sin cita.
+  [EVENTS.ADMISION_ENVIADA]: ALWAYS,
+  [EVENTS.PUESTO_CREADO]: ALWAYS,
+  [EVENTS.PUESTO_ACTUALIZADO]: ALWAYS,
+  [EVENTS.PUESTO_BORRADO]: ALWAYS,
+  // SPEC-32: quién abrió o cambió una puerta de entrada al negocio.
+  [EVENTS.INTEGRACION_CREADA]: ALWAYS,
+  [EVENTS.INTEGRACION_ACTUALIZADA]: ALWAYS,
+  [EVENTS.INTEGRACION_BORRADA]: ALWAYS,
+  [EVENTS.INTEGRACION_LLAVE_ROTADA]: ALWAYS,
+  [EVENTS.INTEGRACION_SECRETO_ROTADO]: ALWAYS,
+  [EVENTS.INTEGRACION_WEBHOOK_APAGADO]: ALWAYS,
+  // SPEC-33: quién cambió cómo entra el personal (otra puerta al negocio).
+  [EVENTS.PROVEEDOR_IDENTIDAD_ACTUALIZADO]: ALWAYS,
 };
 
 /** Solo éxitos: un intento fallido no cambió nada que haya que explicar. */

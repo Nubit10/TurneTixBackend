@@ -15,4 +15,6 @@ export enum AppointmentOrigin {
   MANUAL = 'MANUAL',
   /** La carga diaria del reporte (SPEC-10). */
   IMPORT = 'IMPORT',
+  /** Una conexión con el sistema del negocio (SPEC-32). */
+  INTEGRATION = 'INTEGRATION',
 }

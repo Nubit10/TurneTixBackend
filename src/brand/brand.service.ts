@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
 import { Repository } from 'typeorm';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -102,12 +103,19 @@ export class BrandService {
     return { configured: this.cloudinary.configured(), logo: null };
   }
 
-  /** La URL del logo por el código del negocio (ruta pública). Mismo 404 siempre. */
-  async publicUrl(code: string): Promise<string> {
+  /**
+   * La URL del logo (ruta pública) por el `id` del negocio (SPEC-42) o, hasta
+   * la fase 2, por su código. Mismo 404 siempre.
+   */
+  async publicUrl(idOrCode: string): Promise<string> {
+    const wanted = idOrCode.trim().toLowerCase();
     const logo = await this.logoRepository
       .createQueryBuilder('logo')
       .innerJoin(Business, 'business', 'business.id = logo.businessId')
-      .where('business.code = :code', { code: code.trim().toLowerCase() })
+      .where(
+        isUUID(wanted) ? 'business.id = :wanted' : 'business.code = :wanted',
+        { wanted },
+      )
       .andWhere('business.isActive = true')
       .getOne();
     if (!logo) throw new NotFoundException(NO_LOGO);

@@ -1,12 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsString, MaxLength } from 'class-validator';
-
-export class WritePinDto {
-  @ApiProperty({ example: '482913' })
-  @IsString({ message: 'Escribe el PIN.' })
-  @MaxLength(20, { message: 'El PIN debe tener 6 dígitos, solo números.' })
-  pin: string;
-}
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class PinStateDto {
   @ApiProperty()
@@ -14,14 +7,19 @@ export class PinStateDto {
   isActive: boolean;
 }
 
+/** SPEC-37: solo el PIN; el código del negocio, solo para un PIN viejo (D2). */
 export class DoctorLoginDto {
-  @ApiProperty({ example: 'hospital-chinu' })
-  @IsString({ message: 'Escribe el código del negocio.' })
+  @ApiPropertyOptional({
+    example: 'hospital-chinu',
+    description: 'Solo para PIN viejos de 6 dígitos durante la transición',
+  })
+  @IsOptional()
+  @IsString({ message: 'El código del negocio no es válido.' })
   @MaxLength(100, { message: 'El código del negocio no es válido.' })
-  businessCode: string;
+  businessCode?: string;
 
-  @ApiProperty({ example: '482913' })
+  @ApiProperty({ example: 'JPG-482193' })
   @IsString({ message: 'Escribe tu PIN.' })
-  @MaxLength(20, { message: 'PIN incorrecto.' })
+  @MaxLength(40, { message: 'PIN incorrecto.' })
   pin: string;
 }

@@ -15,10 +15,18 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const noteOf = (note: { at: number } | null) =>
   note ? { ...note, at: iso(note.at) } : null;
 
-/** Un bloqueo como lo ve el panel: sin el equipo ni el negocio. */
+/** Un bloqueo como lo ve el panel: sin el equipo, su código ni el negocio. */
 function toBlock({ businessId, trace, from, until, ...rest }: DeviceBlock) {
   void businessId;
-  return { ...rest, ...trace, from: iso(from), until: iso(until) };
+  const { device, network, location } = trace;
+  return {
+    ...rest,
+    device,
+    network,
+    location,
+    from: iso(from),
+    until: iso(until),
+  };
 }
 
 function toHistoryRow(row: HistoryRow) {
@@ -32,7 +40,6 @@ function toHistoryRow(row: HistoryRow) {
 
 function toAttemptRow(row: AttemptRow) {
   return {
-    key: `${row.gate}-${row.code}`,
     ...row,
     firstAttempt: iso(row.firstAttempt),
     lastAttempt: iso(row.lastAttempt),

@@ -19,6 +19,7 @@ import {
   type CallVoice,
   callText,
   callVoice,
+  deskVoice,
   storedVoice,
   type VoiceInput,
   voiceSays,
@@ -60,6 +61,10 @@ interface Loaded {
   voice: VoiceSettings;
   /** Puesto → lo que dice su llamado; el nombre aunque la columna esté apagada. */
   voiceInputs: Map<string, VoiceInput>;
+  /** SPEC-43: consultorios con nombre en pantalla. */
+  named: ReadonlySet<string>;
+  /** SPEC-36: las ventanillas de admisión (su voz dice siempre el nombre). */
+  deskSeats: Set<string>;
   /** Para precalentar (SPEC-23): el día y lo que la voz dice del médico. */
   today: string;
   serviceNames: Map<string, string>;
@@ -79,7 +84,7 @@ const onlyOne = (list?: readonly string[]) =>
 
 /**
  * La foto de la cartelera del día (SPEC-19): qué consultorios se ven, quién
- * atiende en cada uno, a quién llamó y quién sigue. Solo lee.
+ * atiende en cada uno y a quién llamó. Solo lee.
  */
 @Injectable()
 export class BoardService implements OnModuleDestroy {
@@ -123,10 +128,13 @@ export class BoardService implements OnModuleDestroy {
       this.load(businessId),
     );
     const seat = seatOf(officeId, professionalId);
-    const slot = loaded.photo.slots.find((s) => s.seat === seat && s.code);
+    const slot = loaded.photo.slots.find((s) => s.seat === seat && s.ticketId);
     if (!slot) return null;
     const input = loaded.voiceInputs.get(seat);
-    return { slot, voice: input ? callVoice(loaded.voice, input) : undefined };
+    const voice = loaded.deskSeats.has(seat)
+      ? deskVoice(loaded.voice)
+      : loaded.voice;
+    return { slot, voice: input ? callVoice(voice, input) : undefined };
   }
 
   /**
@@ -179,7 +187,7 @@ export class BoardService implements OnModuleDestroy {
     const mine = loaded.photo.slots.filter(
       (s) => s.professionalId === professionalId,
     );
-    const slot = mine.find((s) => s.code) ?? mine[0];
+    const slot = mine.find((s) => s.ticketId) ?? mine[0];
     if (!slot) return [];
     const waiting = await this.manager.find(Ticket, {
       where: {
@@ -199,7 +207,8 @@ export class BoardService implements OnModuleDestroy {
           ...slot,
           serviceName:
             loaded.serviceNames.get(slot.serviceId) ?? slot.serviceName,
-          code: t.code,
+          namedOnScreen: loaded.named.has(slot.officeId),
+          ticketId: t.id,
           timesCalled: 0,
           calledAt: null,
           patientName: says('patient') ? t.patientName : null,
@@ -229,7 +238,7 @@ export class BoardService implements OnModuleDestroy {
         }),
         m.find(Service, {
           where: { businessId },
-          select: { id: true, name: true, queueMode: true },
+          select: { id: true, name: true, queueMode: true, isAdmissions: true },
         }),
         this.appointments.doctorsOfDay(businessId, today),
         m.find(Appointment, {
@@ -244,7 +253,7 @@ export class BoardService implements OnModuleDestroy {
         }),
         m.find(Ticket, {
           where: [
-            // Abiertos y llamados: las casillas con código.
+            // Abiertos y llamados: las casillas ocupadas.
             {
               businessId,
               date: today,
@@ -254,8 +263,6 @@ export class BoardService implements OnModuleDestroy {
             },
             // Llamados alguna vez hoy: su consultorio se ve.
             { businessId, date: today, firstCalledAt: Not(IsNull()) },
-            // En espera: el "próximo" de cada médico.
-            { businessId, date: today, status: TicketStatus.WAITING },
           ],
         }),
       ]);
@@ -264,10 +271,17 @@ export class BoardService implements OnModuleDestroy {
     const voice = storedVoice(settingsRow.voice);
 
     const inUse = offices.filter((o) => !o.service || o.service.isActive);
+    const named = new Set(inUse.flatMap((o) => (o.screenName ? [o.id] : [])));
     const shared = new Set(
       inUse
         .filter((o) => o.service?.queueMode === QueueMode.SHARED)
         .map((o) => o.id),
+    );
+    // SPEC-36: las ventanillas de admisión, con su sala.
+    const deskRooms = new Map(
+      inUse.flatMap((o) =>
+        o.service?.isAdmissions && o.roomId ? [[o.id, o.roomId] as const] : [],
+      ),
     );
 
     const live = appointments.filter(
@@ -298,6 +312,7 @@ export class BoardService implements OnModuleDestroy {
         id: o.id,
         name: o.name,
         number: effectiveNumber(o),
+        screenName: o.screenName,
         serviceId: o.serviceId,
       })),
       serviceNames,
@@ -315,20 +330,16 @@ export class BoardService implements OnModuleDestroy {
       })),
       agendaLoaded: appointments.length > 0,
       calls: calls.map((t) => ({
+        id: t.id,
         officeId: t.officeId!,
         professionalId: t.professionalId,
         serviceId: t.serviceId,
-        code: t.code,
         calledAt: t.calledAt!,
         timesCalled: t.timesCalled,
         patientName: t.patientName,
+        patientFirstName: t.patientFirstName,
         appointmentId: t.appointmentId,
       })),
-      waiting: tickets.flatMap((t) =>
-        t.status === TicketStatus.WAITING && t.professionalId
-          ? [{ ...t, professionalId: t.professionalId }]
-          : [],
-      ),
       officesCalledToday: new Set(
         tickets.flatMap((t) =>
           t.firstCalledAt && t.officeId ? [t.officeId] : [],
@@ -342,6 +353,7 @@ export class BoardService implements OnModuleDestroy {
       programs,
       specialties,
       sharedOffices: shared,
+      deskRooms,
     });
 
     // La voz, con el nombre aunque la columna esté apagada (regla 7).
@@ -349,15 +361,20 @@ export class BoardService implements OnModuleDestroy {
       calls.map((t) => [seatOf(t.officeId!, t.professionalId), t]),
     );
     const voiceInputs = new Map<string, VoiceInput>();
+    const deskSeats = new Set(slots.flatMap((s) => (s.roomId ? [s.seat] : [])));
     if (voice.enabled)
       for (const slot of slots) {
-        const call = slot.code ? callOf.get(slot.seat) : undefined;
+        const call = slot.ticketId ? callOf.get(slot.seat) : undefined;
         if (!call) continue;
         const doctor = slot.professionalId;
+        const sayName = deskSeats.has(slot.seat) || voiceSays(voice, 'patient');
         voiceInputs.set(slot.seat, {
           ...slot,
           serviceName: serviceNames.get(slot.serviceId) ?? slot.serviceName,
-          patientName: voiceSays(voice, 'patient') ? call.patientName : null,
+          // SPEC-39: una ventanilla se dice por su nombre.
+          placeByName: shared.has(slot.officeId),
+          namedOnScreen: named.has(slot.officeId),
+          patientName: sayName ? call.patientName : null,
           program: doctor ? onlyOne(programs.get(doctor)) : null,
           specialty: doctor ? onlyOne(specialties.get(doctor)) : null,
         });
@@ -366,6 +383,8 @@ export class BoardService implements OnModuleDestroy {
     return {
       voice,
       voiceInputs,
+      named,
+      deskSeats,
       today,
       serviceNames,
       programs,

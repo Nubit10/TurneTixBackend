@@ -32,6 +32,13 @@ export class UsersController {
     return this.usersService.findAll(businessId, pagination);
   }
 
+  /** SPEC-36: los roles con su nombre y qué hacen (tarjetas de rol). */
+  @Get('roles')
+  @RequireSection('users')
+  roles() {
+    return this.usersService.roles();
+  }
+
   @Get(':id')
   @RequireSection('users')
   findOne(

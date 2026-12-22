@@ -1,12 +1,12 @@
 /**
  * La fila del médico (SPEC-13; monolito: `reglas-fila.ts`, `ordenAtencion`,
- * `siguienteCodigo`, `turno-vigente.ts`). Puro: lo usan la llegada, el
+ * `turno-vigente.ts`). Puro: lo usan la llegada, el
  * comprobante y, después, el llamado.
  */
 import { TicketStatus } from '../interfaces/ticket-status';
 
 export interface QueueSpot {
-  code: string;
+  id: string;
   arrivedAt: Date;
   queueKey: Date | null;
   appointmentAt: Date | null;
@@ -59,38 +59,25 @@ export function queueKeyOnArrival(input: {
 
 /**
  * Orden de atención: los puntuales antes que los tardíos; dentro de cada
- * grupo por clave; a igual clave, por código (numérico: estable).
+ * grupo por clave; a igual clave (dos citas a la misma hora), quien llegó
+ * primero, y luego `id`.
  */
 export function ticketOrder(a: QueueSpot, b: QueueSpot): number {
   return (
     Number(missedAppointment(a)) - Number(missedAppointment(b)) ||
     effectiveKey(a) - effectiveKey(b) ||
-    a.code.localeCompare(b.code, 'es', { numeric: true })
+    a.arrivedAt.getTime() - b.arrivedAt.getTime() ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }
 
 /** Cuántos de la fila van antes que este (él no cuenta). */
-export function ahead<T extends QueueSpot & { id: string }>(
+export function ahead<T extends QueueSpot>(
   queue: readonly T[],
   ticket: T,
 ): number {
   return queue.filter((t) => t.id !== ticket.id && ticketOrder(t, ticket) < 0)
     .length;
-}
-
-/**
- * El siguiente código del prefijo ese día: el MAYOR usado + 1 (no contar: si
- * faltara uno, contar repetiría otro). Al menos 3 cifras.
- */
-export function nextCode(prefix: string, used: readonly string[]): string {
-  const start = `${prefix}-`;
-  const highest = used
-    .filter((code) => code.startsWith(start))
-    .reduce(
-      (max, code) => Math.max(max, Number(code.slice(start.length)) || 0),
-      0,
-    );
-  return `${start}${String(highest + 1).padStart(3, '0')}`;
 }
 
 /**

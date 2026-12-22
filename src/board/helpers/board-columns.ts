@@ -12,7 +12,6 @@ export const BOARD_FIELDS = [
   'service',
   'office',
   'professional',
-  'code',
   'calledAt',
   'program',
   'specialty',
@@ -80,12 +79,6 @@ export const FIELDS: Record<BoardField, FieldInfo> = {
     field: 'professional',
     title: 'Médico',
     description: 'Nombre del profesional que llamó al paciente.',
-    personal: false,
-  },
-  code: {
-    field: 'code',
-    title: 'Turno',
-    description: 'Código del turno, por ejemplo C-015.',
     personal: false,
   },
   calledAt: {
@@ -157,12 +150,33 @@ export function columnsProblem(
   return null;
 }
 
+/**
+ * SPEC-42: quien mostraba el código del turno pasa a mostrar el nombre. Quita
+ * `code` y enciende `patient`, salvo que ya haya cinco columnas activas (el
+ * televisor recibe el nombre igual).
+ */
+function withoutCode(value: readonly unknown[]): readonly unknown[] {
+  const isField = (field: string) => (c: unknown) =>
+    (c as { field?: unknown } | null)?.field === field;
+  if (!value.some(isField('code'))) return value;
+  const rest = value.filter((c) => !isField('code')(c)) as BoardColumn[];
+  const active = rest.filter((c) => c?.active === true);
+  if (active.some(isField('patient')) || active.length >= MAX_ACTIVE_COLUMNS)
+    return rest;
+  return rest.some(isField('patient'))
+    ? rest.map((c) => (isField('patient')(c) ? { ...c, active: true } : c))
+    : [
+        { field: 'patient', title: FIELDS.patient.title, active: true },
+        ...rest,
+      ];
+}
+
 /** Lo guardado, validado al LEERLO: lo que no sirve se descarta. */
 export function storedColumns(value: unknown): BoardColumn[] {
   if (!Array.isArray(value)) return [...INITIAL_COLUMNS];
   const seen = new Set<string>();
   const columns: BoardColumn[] = [];
-  for (const raw of value as Array<Record<string, unknown>>) {
+  for (const raw of withoutCode(value) as Array<Record<string, unknown>>) {
     if (!raw || !isOneOf(BOARD_FIELDS, raw.field) || seen.has(raw.field))
       continue;
     seen.add(raw.field);
@@ -309,12 +323,10 @@ export function backgroundProblem(value: string): string | null {
 /** Solo lo que una columna activa pide; lo demás ni aparece como clave. */
 export function patientDataFor(
   columns: readonly BoardColumn[],
-  patient: { name?: string | null; document?: string | null },
-): { patientName?: string; documentLast4?: string } {
-  const name = patient.name?.trim();
+  patient: { document?: string | null },
+): { documentLast4?: string } {
   const digits = (patient.document ?? '').replace(/\D/g, '');
   return {
-    ...(shows(columns, 'patient') && name ? { patientName: name } : {}),
     ...(shows(columns, 'document') && digits.length >= 4
       ? { documentLast4: digits.slice(-4) }
       : {}),

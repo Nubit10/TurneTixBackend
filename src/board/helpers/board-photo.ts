@@ -3,18 +3,19 @@
  * `modulosVisiblesEnPantalla`, `medico-de-la-casilla.ts`). Pura: recibe lo
  * leído de la base y arma las casillas.
  */
+import { publicName } from '../../tickets/helpers/ticket-order';
 import {
   type BusinessHours,
   shiftFromTimes,
   worksInBlock,
   type Block,
 } from '../../appointments/helpers/booking-shift';
+import { officeOnScreen } from '../../offices/helpers/office-number';
 import { Shift } from '../../professionals/interfaces/shift';
 import { seatOf } from '../../realtime/interfaces/realtime-event';
 import { toMinutes } from '../../settings/helpers/shifts';
 import { voiceIdOf } from '../../settings/helpers/voice';
 import { shiftThatCounts } from '../../tickets/helpers/closing-time';
-import { type QueueSpot, ticketOrder } from '../../tickets/helpers/queue';
 import {
   abbreviate,
   type Abbreviation,
@@ -33,22 +34,32 @@ export interface BoardSlot {
   serviceName: string;
   professionalId: string | null;
   professionalName: string | null;
-  code: string | null;
+  /** SPEC-42: el turno llamado; `null` = consultorio libre. */
+  ticketId: string | null;
   calledAt: string | null;
   timesCalled: number;
-  nextCode: string | null;
-  patientName?: string;
+  /** SPEC-39 (D2): "Ana P.", siempre que haya llamado con nombre. */
+  publicName: string | null;
+  /** SPEC-39 (D2): a dónde va: el nombre del consultorio, módulo o ventanilla. */
+  place: string;
+  /** SPEC-42: siempre que haya alguien llamado (null: turno viejo sin nombre). */
+  patientName?: string | null;
   documentLast4?: string;
   program?: string;
   specialty?: string;
-  /** Solo con código: la identidad del llamado (SPEC-22, regla 8). */
+  /** Solo con alguien llamado: la identidad del llamado (SPEC-22, regla 8). */
   voiceId?: string;
+  /** SPEC-36: una ventanilla de admisión dice de qué sala es (filtro por TV). */
+  roomId?: string;
 }
 
 export interface PhotoOffice {
   id: string;
+  /** El del panel: ordena las casillas. */
   name: string;
   number: number | null;
+  /** SPEC-43: el que ve el paciente en lugar del nombre y el número. */
+  screenName?: string | null;
   serviceId: string | null;
 }
 
@@ -63,14 +74,27 @@ export interface PhotoDoctor {
   usualShift: Shift | null;
 }
 
+/** La casilla de un llamado para el canal en vivo; `null` si está libre. */
+export function calledSlot(slot: BoardSlot | null | undefined) {
+  if (!slot?.ticketId || !slot.calledAt) return null;
+  return {
+    ...slot,
+    ticketId: slot.ticketId,
+    calledAt: slot.calledAt,
+    patientName: slot.patientName ?? null,
+  };
+}
+
 export interface PhotoCall {
+  id: string;
   officeId: string;
   professionalId: string | null;
   serviceId: string;
-  code: string;
   calledAt: Date;
   timesCalled: number;
   patientName: string | null;
+  /** SPEC-39: el nombre aparte (admisión y ventanilla), para "Ana P.". */
+  patientFirstName?: string | null;
   appointmentId: string | null;
 }
 
@@ -85,7 +109,6 @@ export interface PhotoInput {
   agendaLoaded: boolean;
   /** Turnos abiertos de hoy con consultorio y hora de llamado, del más viejo al más nuevo. */
   calls: readonly PhotoCall[];
-  waiting: ReadonlyArray<QueueSpot & { professionalId: string }>;
   officesCalledToday: ReadonlySet<string>;
   hours: BusinessHours;
   /** "HH:MM" del negocio ahora. */
@@ -97,6 +120,8 @@ export interface PhotoInput {
   specialties: ReadonlyMap<string, readonly string[]>;
   /** Consultorios de un servicio de fila compartida: libres, sin médico. */
   sharedOffices?: ReadonlySet<string>;
+  /** SPEC-36: ventanilla de admisión → su sala. Se ven siempre. */
+  deskRooms?: ReadonlyMap<string, string>;
 }
 
 /** Reglas 1–3: qué consultorios se ven hoy. */
@@ -106,6 +131,8 @@ export function visibleOffices(input: {
   withAppointments: ReadonlySet<string>;
   officesCalledToday: ReadonlySet<string>;
   agendaLoaded: boolean;
+  /** SPEC-36: las ventanillas de admisión, siempre. */
+  alwaysVisible?: ReadonlySet<string>;
 }): PhotoOffice[] {
   const attending = input.doctors.filter((d) => d.attends && d.officeId);
   const withAppointments = new Set(
@@ -119,6 +146,7 @@ export function visibleOffices(input: {
       (o) =>
         withAppointments.has(o.id) ||
         input.officesCalledToday.has(o.id) ||
+        input.alwaysVisible?.has(o.id) ||
         (!input.agendaLoaded && withDoctor.has(o.id)),
     )
     .sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
@@ -163,7 +191,13 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
     withAppointments,
     officesCalledToday: input.officesCalledToday,
     agendaLoaded: input.agendaLoaded,
+    alwaysVisible: new Set(input.deskRooms?.keys() ?? []),
   });
+  const roomOf = (officeId: string) => input.deskRooms?.get(officeId);
+  const deskFields = (officeId: string) => {
+    const roomId = roomOf(officeId);
+    return roomId ? { roomId } : {};
+  };
 
   const nameOf = new Map(input.doctors.map((d) => [d.id, d.name]));
   // Rotulan: activos que atienden; con agenda cargada, solo los que hoy tienen citas.
@@ -180,23 +214,13 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
       usualShift: d.usualShift,
     });
   const labelOf = (officeId: string) =>
-    input.sharedOffices?.has(officeId)
+    input.sharedOffices?.has(officeId) || roomOf(officeId)
       ? undefined
       : labelDoctor(
           labelers.filter((d) => d.officeId === officeId),
           block,
           shiftOf,
         );
-
-  // El primero de la fila de cada médico, con el orden de "Siguiente".
-  const firstOf = new Map<string, QueueSpot>();
-  for (const t of input.waiting) {
-    const current = firstOf.get(t.professionalId);
-    if (!current || ticketOrder(t, current) < 0)
-      firstOf.set(t.professionalId, t);
-  }
-  const nextOf = (professionalId: string | null | undefined) =>
-    professionalId ? (firstOf.get(professionalId)?.code ?? null) : null;
 
   // El último llamado de cada puesto; el Map conserva el orden del primero.
   const lastBySeat = new Map<string, PhotoCall>();
@@ -243,15 +267,18 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
   };
 
   return offices.flatMap((office): BoardSlot[] => {
+    const shown = officeOnScreen(office);
     const base = {
       officeId: office.id,
-      officeName: office.name,
-      officeNumber: office.number,
+      officeName: shown.name,
+      officeNumber: shown.number,
+      place: shown.name,
     };
     const calls = callsByOffice.get(office.id) ?? [];
     if (calls.length > 0)
       return calls.map((call) => ({
         ...base,
+        publicName: publicName(call.patientName, call.patientFirstName),
         seat: seatOf(office.id, call.professionalId),
         serviceId: call.serviceId,
         serviceName: serviceLabel(
@@ -263,22 +290,21 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
         professionalName: call.professionalId
           ? (nameOf.get(call.professionalId) ?? null)
           : null,
-        code: call.code,
+        ticketId: call.id,
         calledAt: call.calledAt.toISOString(),
         timesCalled: call.timesCalled,
-        nextCode: call.professionalId
-          ? nextOf(call.professionalId)
-          : nextOf(labelOf(office.id)?.id),
+        // SPEC-42: es la única forma de llamar a la persona.
+        patientName: call.patientName?.trim() || null,
         ...patientDataFor(columns, {
-          name: call.patientName,
           document: call.appointmentId
             ? input.documents.get(call.appointmentId)
             : null,
         }),
+        ...deskFields(office.id),
         ...doctorFields(call.professionalId),
         voiceId: voiceIdOf({
           seat: seatOf(office.id, call.professionalId),
-          code: call.code,
+          ticketId: call.id,
           timesCalled: call.timesCalled,
           calledAt: call.calledAt.toISOString(),
         }),
@@ -289,16 +315,17 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
     return [
       {
         ...base,
+        publicName: null,
         seat: office.id,
         serviceId,
         serviceName: serviceLabel(office.id, serviceId, doctor?.id ?? null),
         professionalId: doctor?.id ?? null,
         professionalName: doctor?.name ?? null,
-        code: null,
+        ticketId: null,
         calledAt: null,
         timesCalled: 0,
-        nextCode: nextOf(doctor?.id),
         ...doctorFields(doctor?.id ?? null),
+        ...deskFields(office.id),
       },
     ];
   });

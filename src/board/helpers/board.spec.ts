@@ -11,7 +11,12 @@ import {
   storedAbbreviations,
   storedColumns,
 } from './board-columns';
-import { buildPhoto, labelDoctor, type PhotoInput } from './board-photo';
+import {
+  buildPhoto,
+  calledSlot,
+  labelDoctor,
+  type PhotoInput,
+} from './board-photo';
 
 const HOURS = {
   morningStart: '07:00',
@@ -63,7 +68,6 @@ function input(over: Partial<PhotoInput> = {}): PhotoInput {
     liveAppointments: [],
     agendaLoaded: false,
     calls: [],
-    waiting: [],
     officesCalledToday: new Set(),
     hours: HOURS,
     now: '09:00',
@@ -117,41 +121,38 @@ describe('qué consultorios se ven', () => {
 });
 
 describe('casillas', () => {
-  const waiting = [
-    {
-      professionalId: 'ana',
-      code: 'C-003',
-      arrivedAt: at(8),
-      queueKey: at(8),
-      appointmentAt: at(9),
-    },
-    {
-      professionalId: 'ana',
-      code: 'C-002',
-      arrivedAt: at(8),
-      queueKey: at(7),
-      appointmentAt: at(9),
-    },
-  ];
-
-  it('libre: rotula, sin código, con el siguiente de su médico', () => {
-    const [slot] = buildPhoto(input({ waiting }));
+  it('libre: rotula, sin turno', () => {
+    const [slot] = buildPhoto(input());
     expect(slot).toMatchObject({
       officeId: 'o1',
       seat: 'o1',
-      code: null,
+      ticketId: null,
       professionalName: 'ANA',
-      nextCode: 'C-002',
     });
     expect(slot).not.toHaveProperty('patientName');
   });
 
+  it('SPEC-43: con nombre en pantalla, ese y sin número; el orden no cambia', () => {
+    const base = input();
+    const offices = base.offices.map((o) =>
+      o.id === 'o1' ? { ...o, screenName: 'Zona materna' } : o,
+    );
+    const [slot, ...rest] = buildPhoto({ ...base, offices });
+    expect(slot).toMatchObject({
+      officeId: 'o1',
+      officeName: 'Zona materna',
+      place: 'Zona materna',
+      officeNumber: null,
+    });
+    expect(rest).toEqual(buildPhoto(base).slice(1));
+  });
+
   it('dos médicos llamando en un consultorio: dos casillas, el último de cada puesto', () => {
     const call = (professionalId: string, code: string, h: number) => ({
+      id: `id-${code}`,
       officeId: 'o1',
       professionalId,
       serviceId: 's',
-      code,
       calledAt: at(h),
       timesCalled: 1,
       patientName: 'PEPA PEREZ',
@@ -165,41 +166,53 @@ describe('casillas', () => {
           call('ana', 'C-004', 10),
         ],
         officesCalledToday: new Set(['o1']),
-        waiting,
         documents: new Map([['C-004', 'CC 1.234.567']]),
         columns: [col('patient'), col('document'), col('service')],
       }),
     ).filter((s) => s.officeId === 'o1');
-    expect(slots.map((s) => [s.seat, s.code])).toEqual([
-      ['o1:ana', 'C-004'],
-      ['o1:luis', 'C-010'],
+    expect(slots.map((s) => [s.seat, s.ticketId])).toEqual([
+      ['o1:ana', 'id-C-004'],
+      ['o1:luis', 'id-C-010'],
     ]);
     expect(slots[0]).toMatchObject({
       patientName: 'PEPA PEREZ',
       documentLast4: '4567',
-      nextCode: 'C-002',
     });
   });
 
-  it('sin columna Paciente el nombre ni aparece', () => {
-    const slots = buildPhoto(
-      input({
-        calls: [
-          {
-            officeId: 'o1',
-            professionalId: 'ana',
-            serviceId: 's',
-            code: 'C-001',
-            calledAt: at(8),
-            timesCalled: 1,
-            patientName: 'PEPA',
-            appointmentId: null,
-          },
-        ],
-        columns: [col('code'), col('patient', false)],
-      }),
-    );
-    expect(slots[0]).not.toHaveProperty('patientName');
+  it('SPEC-42: el nombre viene siempre; el documento, solo con su columna', () => {
+    const slotFor = (patientName: string | null) =>
+      buildPhoto(
+        input({
+          calls: [
+            {
+              id: 't1',
+              officeId: 'o1',
+              professionalId: 'ana',
+              serviceId: 's',
+              calledAt: at(8),
+              timesCalled: 1,
+              patientName,
+              appointmentId: 'c1',
+            },
+          ],
+          documents: new Map([['C-001', 'CC 1.234.567']]),
+          columns: [col('office'), col('patient', false)],
+        }),
+      )[0];
+    expect(slotFor('PEPA')).toMatchObject({
+      ticketId: 't1',
+      patientName: 'PEPA',
+    });
+    expect(slotFor('PEPA')).not.toHaveProperty('documentLast4');
+    // Un turno viejo sin nombre: ocupado, y el nombre en null.
+    expect(slotFor(null)).toMatchObject({ ticketId: 't1', patientName: null });
+  });
+
+  it('SPEC-42: el aviso en vivo, solo de una casilla ocupada', () => {
+    const [free] = buildPhoto(input());
+    expect(calledSlot(free)).toBeNull();
+    expect(calledSlot(null)).toBeNull();
   });
 
   it('abreviatura y programa del médico en la columna Servicio', () => {
@@ -261,7 +274,7 @@ describe('ajustes de la cartelera', () => {
       columnsProblem([{ ...col('patient'), title: ' ' }], offices),
     ).toMatch(/título/);
     expect(
-      columnsProblem([{ ...col('code'), title: 'x'.repeat(25) }], offices),
+      columnsProblem([{ ...col('service'), title: 'x'.repeat(25) }], offices),
     ).toMatch(/largo/);
     const six = [
       'patient',
@@ -269,11 +282,11 @@ describe('ajustes de la cartelera', () => {
       'service',
       'office',
       'professional',
-      'code',
+      'calledAt',
     ].map((f) => col(f as BoardColumn['field']));
     expect(columnsProblem(six, offices)).toMatch(/5 columnas/);
     expect(
-      columnsProblem([{ ...col('code'), serviceIcon: true }], offices),
+      columnsProblem([{ ...col('service'), serviceIcon: true }], offices),
     ).toMatch(/icono/);
     expect(
       columnsProblem(
@@ -281,7 +294,7 @@ describe('ajustes de la cartelera', () => {
         offices,
       ),
     ).toMatch(/no existe/);
-    expect(columnsProblem([col('code', false)], offices)).toMatch(
+    expect(columnsProblem([col('office', false)], offices)).toMatch(
       /al menos una/,
     );
     expect(
@@ -299,16 +312,58 @@ describe('ajustes de la cartelera', () => {
     ).toBeNull();
   });
 
+  it('SPEC-42: al leer, sin la columna del código y con el paciente', () => {
+    const fields = (value: unknown) =>
+      storedColumns(value).map((c) => [c.field, c.active]);
+    expect(
+      fields([
+        { field: 'code', active: true },
+        { field: 'office', active: true },
+      ]),
+    ).toEqual([
+      ['patient', true],
+      ['office', true],
+    ]);
+    expect(
+      fields([
+        { field: 'office', active: true },
+        { field: 'patient', active: false },
+        { field: 'code', active: false },
+      ]),
+    ).toEqual([
+      ['office', true],
+      ['patient', true],
+    ]);
+    // Sin la columna del código no se toca nada.
+    expect(
+      fields([
+        { field: 'office', active: true },
+        { field: 'patient', active: false },
+      ]),
+    ).toEqual([
+      ['office', true],
+      ['patient', false],
+    ]);
+    // Con otras cinco activas no cabe: quedan esas cinco.
+    const five = ['document', 'service', 'office', 'professional', 'calledAt'];
+    expect(
+      fields([
+        ...five.map((field) => ({ field, active: true })),
+        { field: 'code', active: false },
+      ]),
+    ).toEqual(five.map((field) => [field, true]));
+  });
+
   it('al leer: descarta lo raro y vuelve a las de partida si no queda nada', () => {
     expect(storedColumns(null)).toEqual(INITIAL_COLUMNS);
     expect(
-      storedColumns([{ field: 'nada' }, { field: 'code', active: false }]),
+      storedColumns([{ field: 'nada' }, { field: 'office', active: false }]),
     ).toEqual(INITIAL_COLUMNS);
     expect(
       storedColumns([
-        { field: 'code', title: '', active: true, show: 'program' },
+        { field: 'office', title: '', active: true, show: 'program' },
       ]),
-    ).toEqual([{ field: 'code', title: 'Turno', active: true }]);
+    ).toEqual([{ field: 'office', title: 'N.º', active: true }]);
   });
 
   it('qué datos del médico hacen falta', () => {
@@ -355,7 +410,7 @@ describe('ajustes de la cartelera', () => {
   it('documento: solo los últimos 4 dígitos, y solo con su columna', () => {
     expect(patientDataFor([col('document')], { document: '12' })).toEqual({});
     expect(
-      patientDataFor([col('document')], { name: 'X', document: '1.234.567' }),
+      patientDataFor([col('document')], { document: '1.234.567' }),
     ).toEqual({ documentLast4: '4567' });
   });
 });

@@ -1,0 +1,630 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectEntityManager } from '@nestjs/typeorm';
+import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { User } from '../auth/entities/user.entity';
+import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { UserRole } from '../auth/interfaces/user-role';
+import { todayIn } from '../appointments/helpers/local-time';
+import { Business } from '../businesses/entities/business.entity';
+import { normalizedName } from '../common/helpers/normalized-name';
+import { Office } from '../offices/entities/office.entity';
+import { RealtimeService } from '../realtime/realtime.service';
+import { Room } from '../rooms/entities/room.entity';
+import { Screen } from '../screens/entities/screen.entity';
+import {
+  EVENTS,
+  type SecurityEventType,
+} from '../security/interfaces/security-events';
+import { SecurityEventsService } from '../security/security-events.service';
+import { Service } from '../services/entities/service.entity';
+import { QueueMode } from '../services/interfaces/queue-mode';
+import { BusinessSettings } from '../settings/entities/business-settings.entity';
+import { cleanVoice, storedVoice } from '../settings/helpers/voice';
+import { Ticket } from '../tickets/entities/ticket.entity';
+import { OPEN } from '../tickets/helpers/calls';
+import { TicketStatus } from '../tickets/interfaces/ticket-status';
+import type { CreateDeskDto, UpdateDeskDto } from './dto/admission.dto';
+import {
+  ADMISSIONS_PHRASE,
+  ADMISSIONS_SERVICE_NAME,
+  alternativeDeskName,
+  clerkBusyIn,
+  DESK_ACTIVITY_MS,
+  DESK_BUSY_NOW,
+  DESK_INACTIVE,
+  DESK_NAME_TAKEN,
+  DESK_NOT_FOUND,
+  DESK_NUMBER_TAKEN,
+  DESK_SEEN_MS,
+  deskName,
+  NOT_A_CLERK,
+  ROOM_NOT_FOUND,
+  SERVICE_BY_APPOINTMENT,
+} from './helpers/admission-rules';
+
+/** Una ventanilla como la ve el panel de Salas (SPEC-36). */
+export interface PublicDesk {
+  id: string;
+  name: string;
+  number: number;
+  isActive: boolean;
+  /** Quién tiene ahora a una persona llamada en él. */
+  busyBy: { userId: string; name: string } | null;
+  /** SPEC-44: la admisionista que la atiende, o null. */
+  assignedTo: { userId: string; name: string } | null;
+}
+
+export interface RoomAdmissions {
+  desks: PublicDesk[];
+  /** Personas esperando hoy en la fila de la sala. */
+  waiting: number;
+  /** SPEC-41, regla 7: cuántas de sus ventanillas activas están en uso. */
+  desksInUse: number;
+}
+
+/**
+ * LAS VENTANILLAS DE ADMISIÓN de las salas (SPEC-36; "puestos" hasta SPEC-41,
+ * y en el código `desks`): consultorios del servicio
+ * Admisiones con `roomId`. El primero del negocio crea (o adopta) el servicio.
+ */
+@Injectable()
+export class DesksService {
+  /** Ventanilla → cuándo se releyó su pantalla (en memoria, SPEC-41). */
+  private readonly seen = new Map<string, number>();
+
+  constructor(
+    @InjectEntityManager() private readonly manager: EntityManager,
+    private readonly realtime: RealtimeService,
+    private readonly securityEvents: SecurityEventsService,
+  ) {}
+
+  /** La pantalla de esa ventanilla está abierta ahora (regla 7). */
+  noteSeen(deskId: string) {
+    this.seen.set(deskId, Date.now());
+  }
+
+  /** El servicio de Admisiones del negocio, o null si aún no hay ventanillas. */
+  admissionsService(businessId: string, m: EntityManager = this.manager) {
+    return m.findOneBy(Service, { businessId, isAdmissions: true });
+  }
+
+  /** Para `GET /rooms`: las ventanillas y la espera de cada sala. */
+  async byRoom(businessId: string): Promise<Map<string, RoomAdmissions>> {
+    const service = await this.admissionsService(businessId);
+    const result = new Map<string, RoomAdmissions>();
+    if (!service) return result;
+    const today = await this.todayOf(businessId);
+    const now = Date.now();
+    const [desks, open, waiting, recent] = await Promise.all([
+      this.manager.find(Office, {
+        where: { businessId, serviceId: service.id, roomId: Not(IsNull()) },
+        order: { number: 'ASC' },
+      }),
+      this.manager.find(Ticket, {
+        where: {
+          businessId,
+          date: today,
+          serviceId: service.id,
+          status: In(OPEN),
+          officeId: Not(IsNull()),
+        },
+        select: { id: true, officeId: true, calledBy: true },
+      }),
+      this.manager
+        .createQueryBuilder(Ticket, 't')
+        .select('t.roomId', 'roomId')
+        .addSelect('COUNT(*)::int', 'count')
+        .where('t.businessId = :businessId', { businessId })
+        .andWhere('t.date = :today', { today })
+        .andWhere('t.serviceId = :serviceId', { serviceId: service.id })
+        .andWhere('t.status = :waiting', { waiting: TicketStatus.WAITING })
+        .andWhere('t.roomId IS NOT NULL')
+        .groupBy('t.roomId')
+        .getRawMany<{ roomId: string; count: number }>(),
+      this.manager
+        .createQueryBuilder(Ticket, 't')
+        .select('DISTINCT t.officeId', 'officeId')
+        .where('t.businessId = :businessId', { businessId })
+        .andWhere('t.date = :today', { today })
+        .andWhere('t.serviceId = :serviceId', { serviceId: service.id })
+        .andWhere('t.officeId IS NOT NULL')
+        .andWhere('GREATEST(t.calledAt, t.closedAt) >= :since', {
+          since: new Date(now - DESK_ACTIVITY_MS),
+        })
+        .getRawMany<{ officeId: string }>(),
+    ]);
+    const active = new Set(recent.map((r) => r.officeId));
+    const inUse = (id: string) =>
+      busy.has(id) ||
+      active.has(id) ||
+      now - (this.seen.get(id) ?? 0) <= DESK_SEEN_MS;
+    const names = await this.userNames([
+      ...open.flatMap((t) => (t.calledBy ? [t.calledBy] : [])),
+      ...desks.flatMap((d) => (d.assignedUserId ? [d.assignedUserId] : [])),
+    ]);
+    const busy = new Map(
+      open.flatMap((t) =>
+        t.officeId && t.calledBy
+          ? [
+              [
+                t.officeId,
+                { userId: t.calledBy, name: names.get(t.calledBy) ?? '' },
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+    for (const d of desks) {
+      const entry = result.get(d.roomId!) ?? emptyRoom();
+      if (d.isActive && inUse(d.id)) entry.desksInUse += 1;
+      entry.desks.push({
+        id: d.id,
+        name: d.name,
+        number: d.number ?? 0,
+        isActive: d.isActive,
+        busyBy: busy.get(d.id) ?? null,
+        assignedTo: d.assignedUserId
+          ? {
+              userId: d.assignedUserId,
+              name: names.get(d.assignedUserId) ?? '',
+            }
+          : null,
+      });
+      result.set(d.roomId!, entry);
+    }
+    for (const w of waiting) {
+      const entry = result.get(w.roomId) ?? emptyRoom();
+      entry.waiting = Number(w.count);
+      result.set(w.roomId, entry);
+    }
+    return result;
+  }
+
+  /** `POST /rooms/:id/desks`. */
+  async create(
+    user: AuthenticatedUser,
+    roomId: string,
+    dto: CreateDeskDto,
+    ip: string | null,
+  ) {
+    const businessId = requireBusiness(user);
+    const room = await this.roomOf(businessId, roomId);
+    const today = await this.todayOf(businessId);
+    const rooms = new Set([room.id]);
+    const desk = await this.manager.transaction(async (m) => {
+      await this.lock(m, businessId);
+      const name = await this.nameFor(m, businessId, dto.name, dto.number);
+      const service = await this.ensureAdmissionsService(m, businessId);
+      await this.ensureNumberFree(m, businessId, service.id, dto.number);
+      await this.ensureNameFree(m, businessId, name);
+      const created = await m.save(
+        m.create(Office, {
+          businessId,
+          name,
+          serviceId: service.id,
+          roomId: room.id,
+          number: dto.number,
+          isActive: true,
+        }),
+      );
+      if (dto.userId) {
+        const left = await this.assign(m, created, dto.userId, today);
+        if (left) rooms.add(left);
+        await m.save(created);
+      }
+      return created;
+    });
+    await this.changed(businessId, [...rooms]);
+    await this.record(user, ip, EVENTS.PUESTO_CREADO, desk.name, {
+      puestoId: desk.id,
+      salaId: room.id,
+      numero: dto.number,
+      ...(dto.userId ? { personaId: dto.userId } : {}),
+    });
+    return room.id;
+  }
+
+  /** `PATCH /desks/:id`. Devuelve su sala (la nueva si se movió). */
+  async update(
+    user: AuthenticatedUser,
+    id: string,
+    dto: UpdateDeskDto,
+    ip: string | null,
+  ) {
+    const businessId = requireBusiness(user);
+    const before = await this.deskOf(businessId, id);
+    const rooms = new Set([before.roomId!]);
+    const today = await this.todayOf(businessId);
+    const desk = await this.manager.transaction(async (m) => {
+      await this.lock(m, businessId);
+      const desk = await m.findOneByOrFail(Office, { id });
+      if (dto.roomId !== undefined && dto.roomId !== desk.roomId) {
+        if (await this.busy(m, desk.id))
+          throw new ConflictException(DESK_BUSY_NOW);
+        desk.roomId = (await this.roomOf(businessId, dto.roomId)).id;
+        rooms.add(desk.roomId);
+        // SPEC-44: su persona se muda con ella.
+        if (desk.assignedUserId)
+          await m.update(
+            User,
+            { id: desk.assignedUserId },
+            { roomId: desk.roomId },
+          );
+      }
+      if (dto.number !== undefined && dto.number !== desk.number) {
+        await this.ensureNumberFree(
+          m,
+          businessId,
+          desk.serviceId!,
+          dto.number,
+          desk.id,
+        );
+        desk.number = dto.number;
+      }
+      if (dto.name !== undefined || dto.number !== undefined) {
+        const name = await this.nameFor(
+          m,
+          businessId,
+          dto.name ?? desk.name,
+          desk.number ?? 1,
+          desk.id,
+        );
+        if (normalizedName(name) !== normalizedName(desk.name))
+          await this.ensureNameFree(m, businessId, name, desk.id);
+        desk.name = name;
+      }
+      if (dto.isActive === false && desk.isActive) {
+        if (await this.busy(m, desk.id))
+          throw new ConflictException(DESK_BUSY_NOW);
+        desk.isActive = false;
+      } else if (dto.isActive === true && !desk.isActive) {
+        await this.ensureNumberFree(
+          m,
+          businessId,
+          desk.serviceId!,
+          desk.number ?? 0,
+          desk.id,
+        );
+        desk.isActive = true;
+      }
+      if (dto.userId && !desk.isActive)
+        throw new BadRequestException(DESK_INACTIVE);
+      const person = desk.isActive ? dto.userId : null;
+      if (person !== undefined) {
+        const left = await this.assign(m, desk, person, today);
+        if (left) rooms.add(left);
+      }
+      delete desk.room;
+      delete desk.service;
+      return m.save(desk);
+    });
+    await this.changed(businessId, [...rooms]);
+    await this.record(user, ip, EVENTS.PUESTO_ACTUALIZADO, desk.name, {
+      puestoId: desk.id,
+      salaId: desk.roomId,
+      ...(dto.isActive !== undefined ? { activo: dto.isActive } : {}),
+      ...(before.assignedUserId !== desk.assignedUserId
+        ? { personaId: desk.assignedUserId }
+        : {}),
+    });
+    return desk.roomId!;
+  }
+
+  /** `DELETE /desks/:id` (regla 5): con historial se desactiva. */
+  async remove(user: AuthenticatedUser, id: string, ip: string | null) {
+    const businessId = requireBusiness(user);
+    const desk = await this.deskOf(businessId, id);
+    const deactivated = await this.manager.transaction(async (m) => {
+      await this.lock(m, businessId);
+      if (await this.busy(m, desk.id))
+        throw new ConflictException(DESK_BUSY_NOW);
+      if (desk.assignedUserId)
+        await m.update(User, { id: desk.assignedUserId }, { roomId: null });
+      if (await m.existsBy(Ticket, { officeId: desk.id })) {
+        await m.update(
+          Office,
+          { id: desk.id },
+          { isActive: false, assignedUserId: null },
+        );
+        return true;
+      }
+      await m.delete(Office, { id: desk.id });
+      return false;
+    });
+    await this.changed(businessId, [desk.roomId!]);
+    await this.record(user, ip, EVENTS.PUESTO_BORRADO, desk.name, {
+      puestoId: desk.id,
+      salaId: desk.roomId,
+      desactivado: deactivated,
+    });
+    return desk.roomId!;
+  }
+
+  /** SPEC-44: la ventanilla activa de esta cuenta, o null. */
+  deskAssignedTo(businessId: string, userId: string) {
+    return this.manager.findOneBy(Office, {
+      businessId,
+      assignedUserId: userId,
+      isActive: true,
+      roomId: Not(IsNull()),
+    });
+  }
+
+  /** Regla para borrar una sala: con ventanillas activas, no. */
+  hasActiveDesks(roomId: string, m: EntityManager = this.manager) {
+    // SPEC-38: los consultorios normales también tienen sala; no cuentan.
+    return m.existsBy(Office, {
+      roomId,
+      isActive: true,
+      service: { isAdmissions: true },
+    });
+  }
+
+  /** Una ventanilla de este negocio (de una sala y del servicio Admisiones). */
+  async deskOf(businessId: string, id: string): Promise<Office> {
+    const desk = await this.manager.findOne(Office, {
+      where: { id, businessId, roomId: Not(IsNull()) },
+      relations: { service: true },
+    });
+    if (!desk || !desk.service?.isAdmissions)
+      throw new NotFoundException(DESK_NOT_FOUND);
+    return desk;
+  }
+
+  // --- Por dentro ---
+
+  /**
+   * El servicio de Admisiones: el que ya existe; si no, el que se llame
+   * "Admisiones" y sea de ventanilla (se adopta); si no, uno nuevo.
+   * Su frase de voz por servicio queda
+   * "admisiones, ventanilla {number}" si no tenía una.
+   */
+  private async ensureAdmissionsService(
+    m: EntityManager,
+    businessId: string,
+  ): Promise<Service> {
+    const current = await this.admissionsService(businessId, m);
+    if (current) return current;
+    const named = await m.findOneBy(Service, {
+      businessId,
+      nameKey: normalizedName(ADMISSIONS_SERVICE_NAME),
+    });
+    let service: Service;
+    if (named) {
+      if (named.queueMode !== QueueMode.SHARED)
+        throw new BadRequestException(SERVICE_BY_APPOINTMENT(named.name));
+      named.isAdmissions = true;
+      named.isActive = true;
+      service = await m.save(named);
+    } else {
+      service = await m.save(
+        m.create(Service, {
+          businessId,
+          name: ADMISSIONS_SERVICE_NAME,
+          queueMode: QueueMode.SHARED,
+          isActive: true,
+          isAdmissions: true,
+        }),
+      );
+    }
+    await this.ensurePhrase(m, businessId, service.id);
+    return service;
+  }
+
+  private async ensurePhrase(
+    m: EntityManager,
+    businessId: string,
+    serviceId: string,
+  ) {
+    const row = await m.findOneBy(BusinessSettings, { businessId });
+    if (!row) return;
+    const voice = storedVoice(row.voice);
+    if (voice.officePhraseByService[serviceId]) return;
+    voice.officePhraseByService = {
+      ...voice.officePhraseByService,
+      [serviceId]: ADMISSIONS_PHRASE,
+    };
+    await m
+      .createQueryBuilder()
+      .update(BusinessSettings)
+      .set({ voice: () => ':voice::jsonb', version: () => '"version" + 1' })
+      .setParameters({ voice: JSON.stringify(cleanVoice(voice)) })
+      .where('businessId = :businessId', { businessId })
+      .execute();
+  }
+
+  private async ensureNumberFree(
+    m: EntityManager,
+    businessId: string,
+    serviceId: string,
+    number: number,
+    exceptId?: string,
+  ) {
+    const taken = await m.existsBy(Office, {
+      businessId,
+      serviceId,
+      roomId: Not(IsNull()),
+      isActive: true,
+      number,
+      ...(exceptId ? { id: Not(exceptId) } : {}),
+    });
+    if (taken) throw new BadRequestException(DESK_NUMBER_TAKEN(number));
+  }
+
+  /**
+   * El nombre escrito o el de fábrica; si "Ventanilla N" ya es de otro
+   * consultorio (SPEC-28 también las llama así), "Ventanilla N Admisiones".
+   */
+  private async nameFor(
+    m: EntityManager,
+    businessId: string,
+    written: string | null | undefined,
+    number: number,
+    exceptId?: string,
+  ) {
+    const name = deskName(written, number);
+    if (written?.trim()) return name;
+    const taken = await m.existsBy(Office, {
+      businessId,
+      nameKey: normalizedName(name),
+      ...(exceptId ? { id: Not(exceptId) } : {}),
+    });
+    return taken ? alternativeDeskName(number) : name;
+  }
+
+  private async ensureNameFree(
+    m: EntityManager,
+    businessId: string,
+    name: string,
+    exceptId?: string,
+  ) {
+    const taken = await m.existsBy(Office, {
+      businessId,
+      nameKey: normalizedName(name),
+      ...(exceptId ? { id: Not(exceptId) } : {}),
+    });
+    if (taken) throw new BadRequestException(DESK_NAME_TAKEN(name));
+  }
+
+  /**
+   * SPEC-44, reglas 1 a 4: pone (o quita, con null) a quien atiende la
+   * ventanilla, y a la cuenta en su sala. Quien llama guarda `desk`. Devuelve
+   * la sala de la ventanilla que dejó, si tenía otra.
+   */
+  private async assign(
+    m: EntityManager,
+    desk: Office,
+    userId: string | null,
+    today: string,
+  ): Promise<string | null> {
+    if ((desk.assignedUserId ?? null) === userId) return null;
+    const { businessId } = desk;
+    const attending = (officeId: string, except: string | null) =>
+      m.existsBy(Ticket, {
+        businessId,
+        officeId,
+        date: today,
+        status: In(OPEN),
+        calledBy: except ? Not(except) : Not(IsNull()),
+      });
+    if (await attending(desk.id, userId))
+      throw new ConflictException(DESK_BUSY_NOW);
+    if (desk.assignedUserId)
+      await m.update(User, { id: desk.assignedUserId }, { roomId: null });
+    desk.assignedUserId = userId;
+    if (!userId) return null;
+
+    const person = await m.findOneBy(User, {
+      id: userId,
+      businessId,
+      role: UserRole.ADMISSIONS,
+      isActive: true,
+    });
+    if (!person) throw new BadRequestException(NOT_A_CLERK);
+    const previous = await m.findOneBy(Office, {
+      businessId,
+      assignedUserId: userId,
+      id: Not(desk.id),
+    });
+    if (previous) {
+      if (await attending(previous.id, null))
+        throw new ConflictException(
+          clerkBusyIn(person.fullName, previous.name),
+        );
+      await m.update(Office, { id: previous.id }, { assignedUserId: null });
+    }
+    await m.update(User, { id: userId }, { roomId: desk.roomId });
+    return previous?.roomId ?? null;
+  }
+
+  /** Si hoy tiene a alguien llamado. */
+  private async busy(m: EntityManager, officeId: string) {
+    return m.existsBy(Ticket, {
+      officeId,
+      status: In(OPEN),
+      calledAt: Not(IsNull()),
+    });
+  }
+
+  private async roomOf(businessId: string, id: string) {
+    const room = await this.manager.findOneBy(Room, { id, businessId });
+    if (!room) throw new NotFoundException(ROOM_NOT_FOUND);
+    return room;
+  }
+
+  private async todayOf(businessId: string) {
+    const { timeZone } = await this.manager.findOneOrFail(Business, {
+      where: { id: businessId },
+      select: { id: true, timeZone: true },
+    });
+    return todayIn(timeZone);
+  }
+
+  private async userNames(ids: string[]) {
+    if (ids.length === 0) return new Map<string, string>();
+    const users = await this.manager.find(User, {
+      where: { id: In([...new Set(ids)]) },
+      select: { id: true, fullName: true },
+    });
+    return new Map(users.map((u) => [u.id, u.fullName]));
+  }
+
+  private lock(m: EntityManager, businessId: string) {
+    return m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `admissions:desks:${businessId}`,
+    ]);
+  }
+
+  /** Los TV de esas salas repintan; la cartelera y las pantallas, también. */
+  private async changed(businessId: string, roomIds: string[]) {
+    const screens = await this.manager.find(Screen, {
+      where: { businessId, roomId: In(roomIds) },
+      select: { id: true },
+    });
+    this.realtime.publish(
+      businessId,
+      { type: 'board.changed' },
+      { type: 'admissions.changed', roomIds },
+      ...(screens.length
+        ? [
+            {
+              type: 'screen.changed' as const,
+              screenIds: screens.map((s) => s.id),
+            },
+          ]
+        : []),
+    );
+  }
+
+  private async record(
+    user: AuthenticatedUser,
+    ip: string | null,
+    type: SecurityEventType,
+    identifier: string,
+    detail: Record<string, unknown>,
+  ) {
+    try {
+      await this.securityEvents.record({
+        ...signatureOf(user, ip),
+        type,
+        success: true,
+        identifier,
+        detail,
+      });
+    } catch {
+      // La acción ya quedó hecha: el apunte no la tumba.
+    }
+  }
+}
+
+const emptyRoom = (): RoomAdmissions => ({
+  desks: [],
+  waiting: 0,
+  desksInUse: 0,
+});

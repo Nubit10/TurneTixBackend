@@ -15,9 +15,7 @@ export interface Reference {
   name: string;
 }
 
-export interface DerivedService extends Reference {
-  prefix: string;
-}
+export type DerivedService = Reference;
 
 export interface ReportRow {
   /** Fila del archivo, para señalarla en el resumen. */
@@ -63,13 +61,11 @@ export function errorsToStore(errors: readonly RowError[]) {
 export const SERVICE_DENTISTRY: DerivedService = {
   key: 'ODONTOLOGIA',
   name: 'Odontología',
-  prefix: 'O',
 };
 
 export const SERVICE_OUTPATIENT: DerivedService = {
   key: 'CONSULTA EXTERNA',
   name: 'Consulta externa',
-  prefix: 'C',
 };
 
 /** Una celda o un atributo como texto; lo que no es texto ni número, vacío. */

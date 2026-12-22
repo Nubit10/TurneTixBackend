@@ -1,4 +1,9 @@
-import { effectiveNumber, numberFromName, officeLabel } from './office-number';
+import {
+  effectiveNumber,
+  numberFromName,
+  officeLabel,
+  officeOnScreen,
+} from './office-number';
 
 // Ejemplos de `tests/numero-consultorio.test.mjs` del monolito.
 const EXAMPLES: [string, number | null][] = [
@@ -48,5 +53,21 @@ describe('Número del consultorio (SPEC-04, C7 y C10)', () => {
     expect(officeLabel({ name: 'CONSL 01 _CRONICOS' })).toBe('Consultorio 1');
     expect(officeLabel({ name: 'FISIOTERAPIA' })).toBe('FISIOTERAPIA');
     expect(officeLabel({ name: 'CONS 01', number: 9 })).toBe('Consultorio 9');
+  });
+
+  it('SPEC-43: el nombre en pantalla manda y quita el número', () => {
+    const office = { name: 'CONS 05 - OBSTETRICIA', number: 7 };
+    const named = { ...office, screenName: 'Obstetricia' };
+    expect(officeOnScreen(named)).toEqual({
+      name: 'Obstetricia',
+      number: null,
+    });
+    expect(officeLabel(named)).toBe('Obstetricia');
+    // El personal y la carga siguen con el suyo.
+    expect(effectiveNumber(named)).toBe(7);
+    expect(officeOnScreen({ ...office, screenName: null })).toEqual({
+      name: 'CONS 05 - OBSTETRICIA',
+      number: 7,
+    });
   });
 });

@@ -14,7 +14,6 @@ export type { CallVoice };
 
 export const VOICE_PIECES = [
   'patient',
-  'code',
   'office',
   'service',
   'professional',
@@ -51,6 +50,7 @@ export interface VoiceSettings {
 
 const DEFAULT: VoiceSettings = {
   enabled: true,
+  // SPEC-42: "Ana Pérez, ventanilla 1".
   pieces: ['patient', 'office'],
   nameFormat: 'short',
   speed: 1,
@@ -83,6 +83,16 @@ export function sanitizePhrase(text: string): string {
 
 const isPiece = (v: unknown): v is VoicePiece =>
   VOICE_PIECES.some((p) => p === v);
+
+/**
+ * SPEC-42: quien decía el código o el número del turno pasa a decir el nombre.
+ */
+function withoutCode(pieces: readonly unknown[]): readonly unknown[] {
+  const rest = pieces.filter((p) => p !== 'code' && p !== 'number');
+  return rest.length === pieces.length || rest.includes('patient')
+    ? rest
+    : ['patient', ...rest];
+}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -150,13 +160,13 @@ export function storedVoice(raw: unknown): VoiceSettings {
   const voice = defaultVoice();
   if (!isRecord(raw)) return voice;
   if (typeof raw.enabled === 'boolean') voice.enabled = raw.enabled;
+  const pieces = Array.isArray(raw.pieces) ? withoutCode(raw.pieces) : [];
   if (
-    Array.isArray(raw.pieces) &&
-    raw.pieces.length > 0 &&
-    raw.pieces.every(isPiece) &&
-    new Set(raw.pieces).size === raw.pieces.length
+    pieces.length > 0 &&
+    pieces.every(isPiece) &&
+    new Set(pieces).size === pieces.length
   )
-    voice.pieces = [...raw.pieces];
+    voice.pieces = [...pieces];
   if (NAME_FORMATS.some((f) => f === raw.nameFormat))
     voice.nameFormat = raw.nameFormat as NameFormat;
   const inRange = (v: unknown, min: number, max: number): v is number =>
@@ -200,7 +210,15 @@ export interface VoiceInput {
   /** El nombre del servicio, sin abreviar. */
   serviceName: string;
   professionalName: string | null;
-  code: string | null;
+  /** El turno llamado; no se dice: identifica el llamado (`voiceIdOf`). */
+  ticketId: string | null;
+  /**
+   * SPEC-39 (D2/D4): un consultorio de ventanilla sin frase propia se dice
+   * por su nombre ("ventanilla 1"), no con "consultorio número".
+   */
+  placeByName?: boolean;
+  /** SPEC-43: `officeName` es su nombre en pantalla: se dice ese y nada más. */
+  namedOnScreen?: boolean;
   timesCalled: number;
   calledAt: string | null;
   patientName?: string | null;
@@ -230,15 +248,6 @@ export function nameForVoice(name: string, format: NameFormat): string {
       ? [words[0], words.length === 3 ? words[1] : words[2]]
       : words;
   return chosen.map(properWord).join(' ');
-}
-
-/** "C-007" → "C 7". */
-export function spokenCode(code: string): string {
-  return code
-    .split(/[^A-Za-z0-9]+|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])/)
-    .filter(Boolean)
-    .map((p) => (/^\d+$/.test(p) ? String(Number(p)) : p.toUpperCase()))
-    .join(' ');
 }
 
 const NUMBER_MARK = /\{\s*(?:number|n[uú]mero)\s*\}/giu;
@@ -275,13 +284,19 @@ function phraseOf(voice: VoiceSettings, serviceId: string) {
  * Cómo se dice el consultorio. "Dicho" con solo dígitos: ese número en la
  * frase; con letras: tal cual. Sin número: con la frase del servicio, esa
  * frase sin el número; con la general, el nombre del consultorio (decir solo
- * "consultorio" no guía a nadie). Lo que quede vacío: el nombre.
+ * "consultorio" no guía a nadie). Lo que quede vacío: el nombre. Con nombre en
+ * pantalla (SPEC-43): ese, sin la frase; lo "dicho" sigue mandando.
  */
 export function officeSaid(
   voice: VoiceSettings,
   slot: Pick<
     VoiceInput,
-    'officeId' | 'officeName' | 'officeNumber' | 'serviceId'
+    | 'officeId'
+    | 'officeName'
+    | 'officeNumber'
+    | 'serviceId'
+    | 'placeByName'
+    | 'namedOnScreen'
   >,
 ): string {
   const { phrase, own } = phraseOf(voice, slot.serviceId);
@@ -291,6 +306,7 @@ export function officeSaid(
     return /^\d+$/.test(said)
       ? withNumber(phrase, said) || place
       : withoutLeftovers(said) || place;
+  if (slot.namedOnScreen || (slot.placeByName && !own)) return place;
   if (slot.officeNumber === null)
     return own ? withNumber(phrase, null) || place : place;
   return withNumber(phrase, String(slot.officeNumber)) || place;
@@ -312,12 +328,16 @@ function saysWords(text: string, wanted: string): boolean {
   );
 }
 
+/** Un turno viejo, sin nombre: no hay a quién nombrar (SPEC-42). */
+export const NAMELESS = 'Siguiente paciente';
+
 type Piece = (slot: VoiceInput, voice: VoiceSettings) => string | null;
 
 const PIECES: Record<VoicePiece, Piece> = {
   patient: (s, v) =>
-    s.patientName?.trim() ? nameForVoice(s.patientName, v.nameFormat) : null,
-  code: (s) => (s.code ? `turno ${spokenCode(s.code)}` : null),
+    s.patientName?.trim()
+      ? nameForVoice(s.patientName, v.nameFormat)
+      : NAMELESS,
   office: (s, v) => officeSaid(v, s),
   service: (s, v) => {
     if (!s.serviceName.trim()) return null;
@@ -336,7 +356,6 @@ const PIECES: Record<VoicePiece, Piece> = {
 
 /** Regla 5: lo que se dice en lugar de un dato que falta. */
 function pieceToSay(piece: VoicePiece, slot: VoiceInput): VoicePiece {
-  if (piece === 'patient' && !slot.patientName?.trim()) return 'code';
   if (piece === 'program' && !slot.program?.trim()) return 'service';
   if (piece === 'specialty' && !slot.specialty?.trim()) return 'service';
   return piece;
@@ -362,17 +381,25 @@ function fnv1a(text: string, seed: number): string {
   return hash.toString(16).padStart(8, '0');
 }
 
-/** Puesto, código, veces y hora: repetir da otro id; reconectar, el mismo. */
+/** Puesto, turno, veces y hora: repetir da otro id; reconectar, el mismo. */
 export function voiceIdOf(
-  slot: Pick<VoiceInput, 'seat' | 'code' | 'timesCalled' | 'calledAt'>,
+  slot: Pick<VoiceInput, 'seat' | 'ticketId' | 'timesCalled' | 'calledAt'>,
 ): string {
   const base = [
     slot.seat,
-    slot.code ?? '',
+    slot.ticketId ?? '',
     slot.timesCalled,
     slot.calledAt ?? '',
   ].join('|');
   return `l${fnv1a(base, 0x811c9dc5)}${fnv1a(base, 0x01234567)}`;
+}
+
+/**
+ * SPEC-36 (regla 18): una ventanilla de admisión dice SIEMPRE el nombre y el
+ * puesto (con la frase del servicio Admisiones), sean cuales sean las piezas.
+ */
+export function deskVoice(voice: VoiceSettings): VoiceSettings {
+  return { ...voice, pieces: ['patient', 'office'] };
 }
 
 /** Lo que viaja en `ticket.called`; apagada, nada. */
@@ -380,7 +407,7 @@ export function callVoice(
   voice: VoiceSettings,
   slot: VoiceInput,
 ): CallVoice | undefined {
-  if (!voice.enabled || !slot.code) return undefined;
+  if (!voice.enabled || !slot.ticketId) return undefined;
   return {
     id: voiceIdOf(slot),
     text: callText(voice, slot),
@@ -402,7 +429,7 @@ export const EXAMPLE_SLOT: Readonly<VoiceInput> = Object.freeze({
   serviceId: 'example',
   serviceName: 'Consulta externa',
   professionalName: 'CARLOS RAMIREZ',
-  code: 'C-012',
+  ticketId: 'example',
   timesCalled: 1,
   calledAt: null,
   patientName: 'MARIA FERNANDA LOPEZ DIAZ',
@@ -424,6 +451,7 @@ export function voicePreviews(
     name: string;
     number: number | null;
     serviceId: string | null;
+    namedOnScreen?: boolean;
   }>,
 ): VoicePreviews {
   return {
@@ -446,6 +474,7 @@ export function voicePreviews(
           officeName: o.name,
           officeNumber: o.number,
           serviceId: o.serviceId ?? '',
+          namedOnScreen: o.namedOnScreen,
         }),
       ]),
     ),

@@ -45,7 +45,7 @@ export class ProfessionalsController {
   ) {}
 
   @Get()
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS)
   findAll(
     @GetUser() user: AuthenticatedUser,
     @Query() query: ListProfessionalsDto,
@@ -74,7 +74,7 @@ export class ProfessionalsController {
   }
 
   @Get(':id')
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS)
   findOne(
     @GetUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

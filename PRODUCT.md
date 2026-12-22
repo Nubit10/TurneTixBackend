@@ -37,7 +37,7 @@ Carga de agenda  →  Llegada del paciente  →  Turno en la fila del médico
 | `ADMINISTRADOR` | Administrador del negocio | Todo dentro de su negocio: catálogos, cuentas, ajustes, televisores, PIN |
 | `OPERADOR` | Admisiones / mostrador | Carga agenda, crea citas, registra llegadas. Ve solo las secciones que le asignen |
 | Médico / profesional | Sin cuenta | Entra a su consultorio con **PIN de 6 dígitos** y llama a sus pacientes |
-| Televisor | Sin cuenta | Se vincula con **PIN de 3 dígitos** del grupo; solo lee la cartelera en vivo |
+| Televisor | Sin cuenta | Nace en el panel dentro de una **sala** y se conecta con **su PIN de 3 dígitos** (SPEC-30); muestra la cartelera en vivo con su propio diseño (SPEC-31) |
 
 ## Reglas que no cambian al migrar
 
@@ -65,8 +65,8 @@ Carga de agenda  →  Llegada del paciente  →  Turno en la fila del médico
 
 Retirado en el monolito y no se migra hasta que se decida:
 
-- Histórico y estadísticas (sus datos no están validados). El Historial de
-  turnos y los Reportes sí se migraron (SPEC-27): siguen vivos en el monolito.
-- Llamado por ventanilla del operador (el negocio no lo usaba).
+- Histórico (sus datos no están validados). El Historial de turnos y los
+  Reportes sí se migraron (SPEC-27): siguen vivos en el monolito. Las
+  Estadísticas se hicieron con un criterio escrito y aprobado (SPEC-29).
 - Cuenta de demostración y simulación de carga.
 - Integración por API con el sistema del negocio (hoy la agenda entra por archivo).

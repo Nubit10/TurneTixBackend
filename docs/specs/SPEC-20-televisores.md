@@ -1,5 +1,9 @@
 # SPEC-20 — Televisores: vincular con PIN, su cartelera y su canal en vivo
 
+> **El PIN general y el vincular sin panel los reemplaza SPEC-30 (2026-12-10):**
+> el televisor nace en el panel, dentro de una sala, con su propio PIN. El
+> token, el freno, la foto, el canal y la versión de la app siguen igual.
+
 Estado: verificada (2026-12-09, v1; aprobada el 2026-12-09: D1 Bearer, D2 3 dígitos por negocio con los frenos de la regla 6, D3 `GET /screens/app-version`). Alcance: módulo 9, parte 2/3. El PIN de
 los televisores de cada negocio, vincular un televisor con él, su sesión, la
 foto de la cartelera (`BoardService`, SPEC-19) y el canal en vivo para el

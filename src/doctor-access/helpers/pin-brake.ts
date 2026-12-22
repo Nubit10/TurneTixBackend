@@ -1,6 +1,7 @@
 /**
- * Los frenos de la entrada con PIN (SPEC-14; monolito: `freno-pin.ts`). Nunca
- * por IP: todo el negocio sale por una sola.
+ * Los frenos de la entrada con PIN (SPEC-14; monolito: `freno-pin.ts`). Con
+ * el PIN viejo, nunca por IP (todo el negocio sale por una sola); con el
+ * nuevo (SPEC-37), por IP, porque no se sabe el negocio hasta acertar.
  *
  * - Por equipo: 4 PIN equivocados SEGUIDOS lo bloquean 5 minutos desde el
  *   cuarto. Un acierto los borra.
@@ -18,6 +19,14 @@ export const FAILS_PER_BUSINESS = 30;
 /** Televisores (SPEC-20, monolito `freno-pin.ts`): PIN de 3 dígitos, frena antes. */
 export const SCREEN_FAILS_PER_BUSINESS = 20;
 export const FAILS_ON_SERVER = 300;
+/**
+ * SPEC-37, regla 9: con el PIN nuevo no se sabe el negocio hasta acertar, así
+ * que el freno total va por IP: 10 fallos en 15 minutos la bloquean 15.
+ */
+export const FAILS_PER_IP = 10;
+export const IP_BLOCK_MS = 15 * 60 * 1000;
+export const ipKey = (ip: string | null) => `ip:${ip ?? 'sin-ip'}`;
+const isIpKey = (key: string) => key.startsWith('ip:');
 export const TOTAL_WINDOW_MS = 15 * 60 * 1000;
 export const TOTAL_BLOCK_MS = 5 * 60 * 1000;
 const MAX_ENTRIES = 50_000;
@@ -33,7 +42,7 @@ interface TotalState {
   blockedUntil: number;
 }
 
-export type BrakeScope = 'device' | 'business' | 'server';
+export type BrakeScope = 'device' | 'business' | 'ip' | 'server';
 
 export interface Wait {
   scope: BrakeScope;
@@ -76,7 +85,7 @@ export class PinBrake {
       return { scope: 'device', until: own.blockedUntil };
     if (device && this.trusted.has(device)) return null;
     for (const [key, scope] of [
-      [businessKey, 'business'],
+      [businessKey, isIpKey(businessKey) ? 'ip' : 'business'],
       [SERVER, 'server'],
     ] as const) {
       const total = this.totals.get(key);
@@ -107,15 +116,21 @@ export class PinBrake {
       this.devices.set(device, state);
     }
     let tripped: BrakeScope | null = null;
-    for (const [key, scope, limit] of [
-      [businessKey, 'business', this.limits.failsPerBusiness],
-      [SERVER, 'server', FAILS_ON_SERVER],
+    const byIp = isIpKey(businessKey);
+    for (const [key, scope, limit, blockMs] of [
+      [
+        businessKey,
+        byIp ? 'ip' : 'business',
+        byIp ? FAILS_PER_IP : this.limits.failsPerBusiness,
+        byIp ? IP_BLOCK_MS : TOTAL_BLOCK_MS,
+      ],
+      [SERVER, 'server', FAILS_ON_SERVER, TOTAL_BLOCK_MS],
     ] as const) {
       const total = this.totals.get(key) ?? { fails: [], blockedUntil: 0 };
       total.fails = total.fails.filter((t) => t > now - TOTAL_WINDOW_MS);
       total.fails.push(now);
       if (total.fails.length >= limit && total.blockedUntil <= now) {
-        total.blockedUntil = now + TOTAL_BLOCK_MS;
+        total.blockedUntil = now + blockMs;
         total.fails = [];
         tripped ??= scope;
       }

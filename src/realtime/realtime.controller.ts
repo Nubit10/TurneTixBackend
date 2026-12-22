@@ -13,7 +13,7 @@ export class RealtimeController {
   constructor(private readonly realtime: RealtimeService) {}
 
   @Sse('stream')
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS, UserRole.PORTER)
   stream(
     @GetUser('businessId') businessId: string,
     @Headers('last-event-id') lastEventId: string | undefined,

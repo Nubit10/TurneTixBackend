@@ -62,7 +62,6 @@ export class ReportsService {
       officeId: query.officeId,
       professionalId: query.professionalId,
       status: query.status,
-      code: query.code,
       filas: result.rows.length,
       truncated: result.truncated,
     });
@@ -85,8 +84,6 @@ export class ReportsService {
       });
     if (query.status)
       q.andWhere('t.status = :status', { status: query.status });
-    if (query.code)
-      q.andWhere('t.code = :code', { code: query.code.trim().toUpperCase() });
     return q;
   }
 
@@ -151,7 +148,6 @@ export class ReportsService {
       to: period.to,
       rows: shown.map((t) => ({
         ticketId: t.id,
-        code: t.code,
         date: t.date,
         status: t.status,
         arrivedAt: t.arrivedAt,

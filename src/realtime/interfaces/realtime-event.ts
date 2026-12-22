@@ -3,11 +3,12 @@
  * y `canal.ts`). Nombres en inglés (glosario en `docs/MIGRACION.md`).
  *
  * Nada del paciente (D2), salvo lo que la cartelera muestra: la casilla de
- * `ticket.called` lleva el nombre o los 4 dígitos del documento SOLO si una
- * columna activa los pide (SPEC-19, regla 13). Lo demás, solo QUÉ cambió.
+ * `ticket.called` lleva SIEMPRE el nombre (SPEC-42: es la forma de llamar) y
+ * los 4 dígitos del documento SOLO si una columna activa los pide (SPEC-19,
+ * regla 13). Lo demás, solo QUÉ cambió.
  */
 
-/** La casilla de un llamado (como `BoardSlot` de SPEC-19), sin el id del turno. */
+/** La casilla de un llamado (como `BoardSlot` de SPEC-19). */
 export interface Slot {
   officeId: string;
   officeName: string;
@@ -15,17 +16,22 @@ export interface Slot {
   officeNumber: number | null;
   /** `${officeId}:${professionalId}`, o el consultorio si no hay médico. */
   seat: string;
+  /** SPEC-36: una ventanilla de admisión dice su sala (solo la ven sus TV). */
+  roomId?: string;
   serviceId: string;
   serviceName: string;
   professionalId: string | null;
   professionalName: string | null;
-  code: string;
+  /** SPEC-42: el turno llamado: distingue un llamado de otro. */
+  ticketId: string;
   calledAt: string;
   timesCalled: number;
-  /** El que sigue en la fila de ese médico: una previsión, no una promesa. */
-  nextCode: string | null;
+  /** SPEC-39: "Ana P." y a dónde va. */
+  publicName?: string | null;
+  place?: string;
+  /** SPEC-42: siempre; null solo en un turno viejo sin nombre. */
+  patientName: string | null;
   // Solo si una columna activa de la cartelera lo pide; si no, la clave no viene.
-  patientName?: string;
   documentLast4?: string;
   program?: string;
   specialty?: string;
@@ -69,14 +75,36 @@ export type RealtimeEvent =
   | { type: 'office.freed'; officeId: string; seat: string }
   /** Cambió la fila de ese servicio y médico: quien la atiende la relee. */
   | { type: 'queue.changed'; serviceId: string; professionalId: string | null }
-  /** Cambió el "próximo" de alguna casilla sin un llamado. */
+  /** Cambió algo de la cartelera sin un llamado: vuelve a pedir la foto. */
   | { type: 'board.changed' }
   /** Catálogos o ajustes: las pantallas vuelven a pedir su estado. */
   | { type: 'settings.changed' }
   /** Medianoche en la zona del negocio. */
   | { type: 'day.changed' }
   /** Subieron o quitaron el logo (SPEC-24): las pantallas lo vuelven a pintar. */
-  | { type: 'brand.changed'; logo: BrandLogo | null };
+  | { type: 'brand.changed'; logo: BrandLogo | null }
+  /**
+   * Cambió algo de esos televisores en el panel (SPEC-30, regla 16): sala,
+   * qué muestran, diseño o contenido. Cada uno vuelve a pedir su foto; a un
+   * televisor solo le llega si está en la lista.
+   */
+  | { type: 'screen.changed'; screenIds: string[] }
+  /**
+   * SPEC-36: cambió la fila de admisiones de esas salas (registraron, editaron,
+   * anularon, llamaron o cerraron). Solo para el personal: el portero y la
+   * admisionista vuelven a pedir lo suyo. A los televisores no les llega.
+   */
+  | { type: 'admissions.changed'; roomIds: string[] }
+  /**
+   * SPEC-34: terminó una sincronización del conector (o falló 3 veces
+   * seguidas). Solo para el panel; a los televisores no les llega.
+   */
+  | {
+      type: 'connector.changed';
+      status: 'ok' | 'failed' | 'stopped';
+      failures: number;
+      message: string | null;
+    };
 
 export type ControlMessage =
   | { type: 'heartbeat' }

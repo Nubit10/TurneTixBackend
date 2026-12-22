@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import {
+  GoneException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -6,35 +8,30 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
-import { timingSafeEqual } from 'node:crypto';
-import { DataSource } from 'typeorm';
 import { DeviceTrackerService } from '../blocked-devices/device-tracker.service';
 import { Business } from '../businesses/entities/business.entity';
-import { ScreenGroupFilterService } from '../screen-groups/screen-group-filter.service';
-import { ScreenGroupsService } from '../screen-groups/screen-groups.service';
 import type { PinOrigin } from '../doctor-access/doctor-session.service';
+import { legacyAllowed } from '../doctor-access/helpers/pin';
 import { minutesLeft, Wait } from '../doctor-access/helpers/pin-brake';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
-import { Screen } from './entities/screen.entity';
 import {
   createScreenToken,
   isValidScreenPin,
-  newScreenName,
   publishedAppVersion,
 } from './helpers/screen-pin';
 import { ScreensService } from './screens.service';
 
+export const LINK_GONE =
+  'Los televisores ahora se vinculan con el código que muestra la pantalla, desde el panel.';
+
 const WRONG_PIN =
   'PIN incorrecto. Revisa el número con el administrador (menú Televisores).';
 
-const sameText = (a: string, b: string) => {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
-};
-
-/** Vincular un televisor con el código del negocio y su PIN (SPEC-20). Público. */
+/**
+ * Conectar el aparato a un televisor con el código del negocio y el PIN de
+ * ESE televisor (SPEC-30, regla 13; freno de SPEC-20). Público.
+ */
 @Injectable()
 export class ScreenLinkService {
   constructor(
@@ -42,9 +39,6 @@ export class ScreenLinkService {
     private readonly tracker: DeviceTrackerService,
     private readonly securityEvents: SecurityEventsService,
     private readonly config: ConfigService,
-    private readonly groups: ScreenGroupsService,
-    private readonly groupFilter: ScreenGroupFilterService,
-    private readonly dataSource: DataSource,
   ) {}
 
   private get brake() {
@@ -71,28 +65,35 @@ export class ScreenLinkService {
     origin: PinOrigin,
     response: Response,
   ) {
+    // SPEC-37, regla 12: la vinculación vieja sirve solo en la transición.
+    if (
+      !legacyAllowed(this.config.get<string>('LEGACY_ACCESS_UNTIL'), Date.now())
+    )
+      throw new GoneException(LINK_GONE);
     const { device, ip } = origin;
     const business = await this.screens.businessOf(input.businessCode);
     const key = brakeKey(business, input.businessCode);
     const wait = this.brake.waitFor(key, device);
     if (wait) throw blocked(wait, response);
 
-    const found =
+    const screen =
       business && isValidScreenPin(input.pin)
-        ? await this.whoseIs(business.id, input.pin)
+        ? await this.screens.screenOfPin(
+            business.id,
+            this.screens.pinHash(business.id, input.pin),
+          )
         : null;
-    if (!business || !found)
+    if (!business || !screen)
       return this.reject(key, origin, business, response);
 
-    const { id, token, tokenHash } = createScreenToken();
-    const screen = await this.save(business.id, {
-      id,
-      tokenHash,
-      groupId: found.group?.id ?? null,
-    });
-    // Si el grupo se desactivó entre leer y guardar: PIN equivocado (regla 10).
-    if (!screen) return this.reject(key, origin, business, response);
-    if (screen.groupId) this.groupFilter.invalidate(business.id);
+    // SPEC-38: agrega un aparato (400 si ya tiene todos).
+    const deviceId = randomUUID();
+    const { token, tokenHash } = createScreenToken(deviceId);
+    const added = await this.screens.addDevice(
+      screen,
+      { id: deviceId, tokenHash },
+      { agent: origin.agent ?? null, ip, linkedBy: null },
+    );
     this.brake.succeed(device);
     this.tracker.succeeded({
       businessId: business.id,
@@ -107,54 +108,16 @@ export class ScreenLinkService {
       success: true,
       identifier: screen.name,
       ip,
-      detail: {
-        pantallaId: screen.id,
-        ...(screen.groupId ? { grupoId: screen.groupId } : {}),
-      },
+      detail: { pantallaId: screen.id, aparatoId: added.id, conPin: true },
     });
-    return { token, name: screen.name, groupName: found.group?.name ?? null };
-  }
-
-  /**
-   * De quién es el PIN (SPEC-21, regla 9): PRIMERO los grupos activos (el PIN
-   * general cedido tiene la misma huella que su grupo), después el PIN
-   * general SIN ceder. Si no, null: PIN equivocado.
-   */
-  private async whoseIs(businessId: string, pin: string) {
-    const hash = this.screens.pinHash(businessId, pin);
-    const group = await this.groups.activeGroupOfPin(businessId, hash);
-    if (group) return { group };
-    const general = await this.screens.currentPin(businessId);
-    if (!general || !sameText(general.pinHash, hash)) return null;
-    if (await this.groups.cessionOf(general)) return null;
-    return { group: null };
-  }
-
-  /** El televisor nuevo; con grupo, bloqueado para que no se desactive a la vez. */
-  private async save(
-    businessId: string,
-    data: { id: string; tokenHash: string; groupId: string | null },
-  ): Promise<Screen | null> {
-    try {
-      return await this.dataSource.transaction(async (m) => {
-        if (data.groupId)
-          await this.groups.lockActiveGroup(m, businessId, data.groupId);
-        const linkedEver = await m.countBy(Screen, { businessId });
-        return m.save(
-          m.create(Screen, {
-            ...data,
-            businessId,
-            name: newScreenName(linkedEver),
-            lastConnectionAt: null,
-            appVersion: null,
-            revokedAt: null,
-          }),
-        );
-      });
-    } catch (error) {
-      if (error instanceof HttpException) return null;
-      throw error;
-    }
+    return {
+      token,
+      screenId: screen.id,
+      device: { id: added.id, name: added.name },
+      name: screen.name,
+      roomName: screen.room?.name ?? '',
+      floor: screen.room?.floor ?? null,
+    };
   }
 
   /** D3: la última app publicada, para que el televisor avise si hay otra. */

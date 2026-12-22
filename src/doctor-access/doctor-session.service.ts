@@ -6,6 +6,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Response } from 'express';
@@ -14,15 +15,26 @@ import { AppointmentsService } from '../appointments/appointments.service';
 import { todayIn } from '../appointments/helpers/local-time';
 import { DeviceTrackerService } from '../blocked-devices/device-tracker.service';
 import { onlySimilarTo } from '../blocked-devices/helpers/similar-pin';
+import { BusinessLogo } from '../brand/entities/business-logo.entity';
 import { Business } from '../businesses/entities/business.entity';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecretsService } from '../security/secrets.service';
 import { SecurityEventsService } from '../security/security-events.service';
 import { ProfessionalPin } from './entities/professional-pin.entity';
 import { ProfessionalSession } from './entities/professional-session.entity';
-import { isValidPin } from './helpers/pin';
-import { minutesLeft, Wait } from './helpers/pin-brake';
-import { pinFingerprint, revokeSessionsOf } from './pins.service';
+import {
+  isV2Pin,
+  isValidPin,
+  legacyAllowed,
+  normalizePin,
+  PIN_LETTERS,
+} from './helpers/pin';
+import { ipKey, minutesLeft, Wait } from './helpers/pin-brake';
+import {
+  pinFingerprint,
+  revokeSessionsOf,
+  v2PinFingerprint,
+} from './pins.service';
 
 /** 3 horas sin que el médico haga nada cierran su sesión (decisión del hospital). */
 export const DOCTOR_INACTIVITY_MS = 3 * 60 * 60 * 1000;
@@ -48,7 +60,7 @@ export interface PinOrigin {
   agent: string | null;
 }
 
-/** Entrada del médico con el código del negocio y su PIN (SPEC-14). */
+/** Entrada del médico con su PIN (SPEC-14; solo el PIN desde SPEC-37). */
 @Injectable()
 export class DoctorSessionService {
   constructor(
@@ -59,6 +71,7 @@ export class DoctorSessionService {
     private readonly appointments: AppointmentsService,
     private readonly tracker: DeviceTrackerService,
     private readonly realtime: RealtimeService,
+    private readonly config: ConfigService,
   ) {}
 
   /** El freno vive con lo que se sabe de los equipos (SPEC-17: el panel lo levanta). */
@@ -70,41 +83,54 @@ export class DoctorSessionService {
     return this.sessionRepository.manager;
   }
 
-  /** Si este equipo está bloqueado: la pantalla lo pregunta al abrirse. */
-  async lock(device: string | null, businessCode?: string) {
-    const business = businessCode ? await this.businessOf(businessCode) : null;
-    const wait = this.brake.waitFor(
-      this.brakeKey(business, businessCode),
-      device,
-    );
+  /**
+   * Si este equipo está bloqueado: la pantalla lo pregunta al abrirse. Sin
+   * código del negocio (SPEC-37) cuenta el freno por IP.
+   */
+  async lock(device: string | null, ip: string | null, businessCode?: string) {
+    const key = businessCode
+      ? this.brakeKey(await this.businessOf(businessCode), businessCode)
+      : ipKey(ip);
+    const wait = this.brake.waitFor(key, device);
     return { blockedUntil: wait ? new Date(wait.until).toISOString() : null };
   }
 
+  /**
+   * SPEC-37: con el PIN `AAA-999999` solo (único en la plataforma). Un PIN
+   * viejo de 6 dígitos entra con el código del negocio durante la
+   * transición (D2).
+   */
   async login(
-    input: { businessCode: string; pin: string },
+    input: { businessCode?: string; pin: string },
     origin: PinOrigin,
     response: Response,
   ) {
     const { device, ip } = origin;
-    const business = await this.businessOf(input.businessCode);
-    const key = this.brakeKey(business, input.businessCode);
+    const attempt = normalizePin(input.pin);
+    const legacy =
+      !isV2Pin(attempt) &&
+      !!input.businessCode?.trim() &&
+      legacyAllowed(this.config.get<string>('LEGACY_ACCESS_UNTIL'), Date.now());
+    const codeBusiness = legacy
+      ? await this.businessOf(input.businessCode!)
+      : null;
+    const key = legacy
+      ? this.brakeKey(codeBusiness, input.businessCode)
+      : ipKey(ip);
     const wait = this.brake.waitFor(key, device);
     if (wait) throw this.blocked(wait, response);
 
-    const pin =
-      business && isValidPin(input.pin)
-        ? await this.manager.findOne(ProfessionalPin, {
-            where: {
-              businessId: business.id,
-              fingerprint: pinFingerprint(this.secrets, business.id, input.pin),
-            },
-            relations: { professional: true },
-          })
-        : null;
+    const pin = await this.pinOf(attempt, legacy ? codeBusiness : null);
     const professional =
       pin?.isActive && pin.professional?.isActive ? pin.professional : null;
+    const business = professional
+      ? await this.manager.findOne(Business, {
+          where: { id: pin!.businessId, isActive: true },
+          select: { id: true, timeZone: true, code: true, name: true },
+        })
+      : null;
     if (!business || !professional)
-      return this.reject(key, origin, business, input.pin, response);
+      return this.reject(key, origin, codeBusiness ?? null, attempt, response);
 
     // Con el PIN correcto el equipo queda de confianza, aunque hoy no atienda.
     this.brake.succeed(device);
@@ -143,10 +169,45 @@ export class DoctorSessionService {
       ip,
       detail: { professionalId: professional.id },
     });
+    const logo = await this.manager.findOne(BusinessLogo, {
+      where: { businessId: business.id },
+      select: { businessId: true, url: true },
+    });
     return {
       token,
       professional: { id: professional.id, name: professional.name },
+      business: {
+        id: business.id,
+        name: business.name,
+        code: business.code,
+        logoUrl: logo?.url ?? null,
+      },
     };
+  }
+
+  /**
+   * El PIN del intento: el nuevo por su huella global; el viejo, solo dentro
+   * del negocio de su código (transición). Nunca dice por qué no está.
+   */
+  private async pinOf(attempt: string, legacyBusiness: Business | null) {
+    if (isV2Pin(attempt))
+      return this.manager.findOne(ProfessionalPin, {
+        where: {
+          fingerprint: v2PinFingerprint(this.secrets, attempt),
+          format: 'v2',
+        },
+        relations: { professional: true },
+      });
+    if (legacyBusiness && isValidPin(attempt))
+      return this.manager.findOne(ProfessionalPin, {
+        where: {
+          businessId: legacyBusiness.id,
+          fingerprint: pinFingerprint(this.secrets, legacyBusiness.id, attempt),
+          format: 'v1',
+        },
+        relations: { professional: true },
+      });
+    return null;
   }
 
   /** La sesión del token, o 401. Cierra la que pasó 3 horas sin uso. */
@@ -256,16 +317,18 @@ export class DoctorSessionService {
     const result = this.brake.fail(key, device);
     // El 4º fallo seguido es el único que deja `remaining` en 0 (SPEC-14).
     const justBlocked = device !== null && result.remaining === 0;
+    // SPEC-37: sin código, el fallo es del negocio de esa red (si es uno solo).
+    const shownTo = business?.id ?? this.tracker.businessOfIp(ip);
     await this.tracker.failed({
-      businessId: business?.id ?? null,
+      businessId: shownTo,
       gate: 'doctor',
       ...origin,
       similarTo:
-        business && device ? await this.similarTo(business.id, attempt) : null,
+        shownTo && device ? await this.similarTo(shownTo, attempt) : null,
       blockedUntil: justBlocked && result.wait ? result.wait.until : null,
     });
     await this.securityEvents.record({
-      businessId: business?.id ?? null,
+      businessId: shownTo,
       type: EVENTS.ACCESO_POR_PIN,
       success: false,
       ip,
@@ -273,8 +336,7 @@ export class DoctorSessionService {
     });
     if (result.tripped && result.tripped !== 'device')
       await this.securityEvents.record({
-        businessId:
-          result.tripped === 'business' ? (business?.id ?? null) : null,
+        businessId: result.tripped === 'server' ? null : shownTo,
         type: EVENTS.PIN_FRENO_GLOBAL,
         success: false,
         ip,
@@ -295,16 +357,28 @@ export class DoctorSessionService {
     businessId: string,
     attempt: string,
   ): Promise<string | null> {
-    if (!isValidPin(attempt)) return null;
+    const v2 = isV2Pin(attempt);
+    if (!v2 && !isValidPin(attempt)) return null;
     const pins = await this.manager.find(ProfessionalPin, {
-      where: { businessId, isActive: true, professional: { isActive: true } },
+      where: {
+        businessId,
+        isActive: true,
+        format: v2 ? 'v2' : 'v1',
+        professional: { isActive: true },
+      },
       relations: { professional: true },
     });
+    // Con el PIN nuevo se comparan los dígitos de los que tienen esas iniciales.
+    const letters = v2 ? attempt.slice(0, PIN_LETTERS) : '';
     const candidates = pins.flatMap((p) => {
       const pin = this.secrets.decrypt(p.encrypted);
-      return pin && p.professional ? [{ name: p.professional.name, pin }] : [];
+      if (!pin || !p.professional) return [];
+      if (v2 && !pin.startsWith(letters)) return [];
+      return [
+        { name: p.professional.name, pin: v2 ? pin.slice(PIN_LETTERS) : pin },
+      ];
     });
-    return onlySimilarTo(attempt, candidates);
+    return onlySimilarTo(v2 ? attempt.slice(PIN_LETTERS) : attempt, candidates);
   }
 
   private blocked(wait: Wait, response: Response): HttpException {
@@ -317,7 +391,9 @@ export class DoctorSessionService {
     return new HttpException(
       wait.scope === 'device'
         ? `Demasiados intentos en este equipo. Espera ${minutes} minutos y vuelve a intentarlo.`
-        : `Demasiados intentos. Espera ${minutes} minutos y vuelve a intentarlo. Si ya entraste antes desde este equipo, puedes seguir intentándolo.`,
+        : wait.scope === 'ip'
+          ? `Demasiados intentos desde esta red. Espera ${minutes} minutos y vuelve a intentarlo. Si ya entraste antes desde este equipo, puedes seguir intentándolo.`
+          : `Demasiados intentos. Espera ${minutes} minutos y vuelve a intentarlo. Si ya entraste antes desde este equipo, puedes seguir intentándolo.`,
       HttpStatus.TOO_MANY_REQUESTS,
     );
   }

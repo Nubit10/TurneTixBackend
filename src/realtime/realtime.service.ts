@@ -43,8 +43,8 @@ export const CHANNEL_FULL =
   'La pantalla no se puede conectar en este momento porque el servidor ya atiende todas las conexiones en vivo que admite. Se reintentará sola en unos segundos.';
 const RETRY_AFTER_SECONDS = 15;
 const MAX_MARK = 64;
-/** Conexiones a la vez por televisor: la tercera echa a la más vieja (SPEC-20). */
-export const CONNECTIONS_PER_SCREEN = 2;
+/** Conexiones a la vez por APARATO: la tercera echa a la más vieja (SPEC-20, SPEC-38). */
+export const CONNECTIONS_PER_DEVICE = 2;
 
 /** Cierra la conexión desde fuera, despidiéndose con un último mensaje. */
 export type CloseChannel = (farewell?: ControlMessage) => void;
@@ -93,8 +93,11 @@ export class RealtimeService implements OnModuleDestroy {
   private readonly trustProxy: boolean;
   private readonly doctorChannels = new Map<string, Set<CloseChannel>>();
   private readonly midnightTimers = new Map<string, NodeJS.Timeout>();
-  /** Las conexiones de cada televisor, de la más vieja a la más nueva. */
-  private readonly screenChannels = new Map<string, CloseChannel[]>();
+  /** Las conexiones de cada aparato (SPEC-38), de la más vieja a la más nueva. */
+  private readonly deviceChannels = new Map<
+    string,
+    { screenId: string; closes: CloseChannel[] }
+  >();
   /** Quien quiere saber que un negocio cambió (la caché de la cartelera). */
   private readonly publishListeners = new Set<PublishListener>();
   /** Solo para la verificación: un reciclado corto (`REALTIME_RECYCLE_MS`). */
@@ -253,41 +256,53 @@ export class RealtimeService implements OnModuleDestroy {
     };
   }
 
-  // --- El canal del televisor (SPEC-20) ---
+  // --- El canal del televisor (SPEC-20; por aparato desde SPEC-38) ---
 
   /**
-   * Anota la conexión del televisor; pasado el tope cierra la más vieja (tras
-   * un corte de internet suele quedar una fantasma medio abierta).
+   * Anota la conexión del aparato; pasado el tope cierra la más vieja de ESE
+   * aparato (tras un corte de internet suele quedar una fantasma medio abierta).
    */
-  watchScreen(screenId: string): (close: CloseChannel) => () => void {
+  watchDevice(
+    screenId: string,
+    deviceId: string,
+  ): (close: CloseChannel) => () => void {
     return (close) => {
-      const list = [...(this.screenChannels.get(screenId) ?? []), close];
-      this.screenChannels.set(screenId, list);
+      const closes = [
+        ...(this.deviceChannels.get(deviceId)?.closes ?? []),
+        close,
+      ];
+      this.deviceChannels.set(deviceId, { screenId, closes });
       // Se cierran fuera de la lista: al cerrarse, cada una se borra sola.
-      for (const extra of list.slice(
+      for (const extra of closes.slice(
         0,
-        Math.max(0, list.length - CONNECTIONS_PER_SCREEN),
+        Math.max(0, closes.length - CONNECTIONS_PER_DEVICE),
       ))
         extra();
       return () => {
-        const rest = (this.screenChannels.get(screenId) ?? []).filter(
-          (c) => c !== close,
-        );
-        if (rest.length) this.screenChannels.set(screenId, rest);
-        else this.screenChannels.delete(screenId);
+        const entry = this.deviceChannels.get(deviceId);
+        const rest = (entry?.closes ?? []).filter((c) => c !== close);
+        if (entry && rest.length)
+          this.deviceChannels.set(deviceId, { ...entry, closes: rest });
+        else this.deviceChannels.delete(deviceId);
       };
     };
   }
 
-  /** Desvincularon el televisor: sus conexiones se cortan con `screen.unlinked`. */
-  closeScreenChannels(screenId: string): void {
-    for (const close of [...(this.screenChannels.get(screenId) ?? [])])
+  /** Desvincularon ese aparato: sus conexiones se cortan con `screen.unlinked`. */
+  closeDeviceChannels(deviceId: string): void {
+    for (const close of [...(this.deviceChannels.get(deviceId)?.closes ?? [])])
       close(SCREEN_UNLINKED);
   }
 
-  /** Los televisores con el canal abierto ahora mismo en este servidor. */
-  connectedScreens(): ReadonlySet<string> {
-    return new Set(this.screenChannels.keys());
+  /** Todos los aparatos del televisor (desvincular todos, borrarlo). */
+  closeScreenChannels(screenId: string): void {
+    for (const [deviceId, entry] of [...this.deviceChannels])
+      if (entry.screenId === screenId) this.closeDeviceChannels(deviceId);
+  }
+
+  /** Los aparatos con el canal abierto ahora mismo en este servidor. */
+  connectedDevices(): ReadonlySet<string> {
+    return new Set(this.deviceChannels.keys());
   }
 
   // --- Abrir un canal ---

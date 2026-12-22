@@ -30,7 +30,7 @@ export class ServicesController {
   constructor(private readonly servicesService: ServicesService) {}
 
   @Get()
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS)
   findAll(@GetUser() user: AuthenticatedUser, @Query() query: ListCatalogDto) {
     return this.servicesService.findAll(user, query.all);
   }

@@ -72,10 +72,10 @@ const called = (voice?: CallVoice): RealtimeEvent => ({
     serviceName: 'Consulta',
     professionalId: 'p',
     professionalName: 'ANA',
-    code: 'C-001',
+    ticketId: 't1',
+    patientName: 'ANA PEREZ',
     calledAt: new Date().toISOString(),
     timesCalled: 1,
-    nextCode: 'C-002',
   },
 });
 

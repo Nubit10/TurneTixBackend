@@ -82,6 +82,25 @@ export class AppointmentsController {
     return this.appointmentsService.schedulePage(user, professionalId, query);
   }
 
+  /** Lo mismo con la búsqueda en el cuerpo: el nombre no va en la URL (SPEC-42). */
+  @Post('schedule/search')
+  @HttpCode(200)
+  @RequireSection('appointments', 'agenda')
+  searchSchedule(@GetUser() user: AuthenticatedUser, @Body() dto: ScheduleDto) {
+    return this.appointmentsService.schedule(user, dto);
+  }
+
+  @Post('schedule/:professionalId/search')
+  @HttpCode(200)
+  @RequireSection('appointments', 'agenda')
+  searchSchedulePage(
+    @GetUser() user: AuthenticatedUser,
+    @Param('professionalId', ParseUUIDPipe) professionalId: string,
+    @Body() dto: SchedulePageDto,
+  ) {
+    return this.appointmentsService.schedulePage(user, professionalId, dto);
+  }
+
   /** El documento va en el cuerpo, nunca en la URL. */
   @Post('search')
   @HttpCode(200)

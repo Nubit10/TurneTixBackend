@@ -1,5 +1,10 @@
 # SPEC-21 — Grupos de TV: cada televisor muestra solo lo suyo
 
+> **Reemplazada por SPEC-30 (2026-12-10).** Los grupos y el PIN general ya no
+> existen: ahora hay salas con televisores, cada uno con su PIN y su
+> cobertura. Las reglas de cobertura, visibilidad y columna Servicio (11–15,
+> 18, 21) siguen valiendo, por televisor.
+
 Estado: verificada (2026-12-09, v1; aprobada el 2026-12-09: D1 sí, D2 la regla 15, D3 `screens.groupId`). Alcance: módulo 9, parte 3/3. Grupos de
 televisores del negocio (nombre, PIN propio, cobertura por servicio /
 programa / especialidad / consulta general), vincular un televisor con el

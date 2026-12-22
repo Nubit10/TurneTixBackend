@@ -181,4 +181,17 @@ export class TrustedIps {
     const last = this.byBusiness.get(businessId)?.get(ip);
     return last !== undefined && now - last <= TRUSTED_IP_MS;
   }
+
+  /**
+   * SPEC-37: el ÚNICO negocio que confía en esa IP, o null. Con el PIN nuevo
+   * el fallo no dice de qué negocio es; si sale de la red de uno solo, se le
+   * muestra a él en "Equipos bloqueados".
+   */
+  onlyBusinessOf(ip: string | null, now: number): string | null {
+    if (!ip) return null;
+    const found = [...this.byBusiness.keys()].filter((id) =>
+      this.has(id, ip, now),
+    );
+    return found.length === 1 ? found[0] : null;
+  }
 }

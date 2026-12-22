@@ -49,3 +49,76 @@ export function whyNotChoosePin(pin: string): string | null {
     return 'Ese PIN es demasiado fácil de adivinar (todos iguales o en escalera). Escribe otro.';
   return null;
 }
+
+// --- SPEC-37: el PIN de 3 iniciales y 6 dígitos, único en toda la plataforma ---
+
+export const PIN_LETTERS = 3;
+export type PinFormat = 'v1' | 'v2';
+
+const V2_SHAPE = new RegExp(`^[A-Z]{${PIN_LETTERS}}\\d{${PIN_DIGITS}}$`);
+
+/** Mayúsculas, sin tildes, sin guion ni espacios: `jpg 482-193` → `JPG482193`. */
+export function normalizePin(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 40);
+}
+
+/** `JPG482193` (ya normalizado). */
+export function isV2Pin(pin: string): boolean {
+  return V2_SHAPE.test(pin);
+}
+
+/** Como se muestra: `JPG-482193`. Un PIN viejo queda igual. */
+export function formatPin(pin: string): string {
+  return isV2Pin(pin)
+    ? `${pin.slice(0, PIN_LETTERS)}-${pin.slice(PIN_LETTERS)}`
+    : pin;
+}
+
+const TITLES = new Set(['DR', 'DRA', 'DOCTOR', 'DOCTORA']);
+const PARTICLES = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y', 'SAN']);
+
+/**
+ * Las 3 letras del PIN (D1): 1.ª palabra + las 2 últimas; con 2 palabras,
+ * 1.ª + 2.ª + 2.ª letra de la 2.ª; con 1, sus 3 primeras (relleno `X`).
+ */
+export function initialsOf(name: string): string {
+  const words = (name ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !TITLES.has(w) && !PARTICLES.has(w));
+  let letters: string;
+  if (words.length >= 3)
+    letters = words[0][0] + words.at(-2)![0] + words.at(-1)![0];
+  else if (words.length === 2)
+    letters = words[0][0] + words[1][0] + (words[1][1] ?? 'X');
+  else letters = (words[0] ?? '').slice(0, PIN_LETTERS);
+  return letters.padEnd(PIN_LETTERS, 'X');
+}
+
+/** Un PIN nuevo `AAA999999` (normalizado), nunca con dígitos fáciles. */
+export function drawV2Pin(
+  name: string,
+  random?: (max: number) => number,
+): string {
+  return initialsOf(name) + drawPin(random);
+}
+
+/** Lo que se le da a la huella: sin negocio, para que sea única en la plataforma. */
+export const v2PinInput = (pin: string) => `pin-medico-v2:${pin}`;
+
+/** Hasta cuándo valen los PIN viejos y `POST /screens/link` (D2). */
+export const DEFAULT_LEGACY_UNTIL = '2026-12-28T23:59:59-05:00';
+
+export function legacyAllowed(until: string | undefined, now: number): boolean {
+  const limit = Date.parse(until?.trim() || DEFAULT_LEGACY_UNTIL);
+  return Number.isNaN(limit) ? false : now <= limit;
+}

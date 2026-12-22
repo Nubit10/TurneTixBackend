@@ -1,6 +1,7 @@
 import { RealtimeService } from '../realtime/realtime.service';
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -25,16 +26,14 @@ import { EVENTS } from '../security/interfaces/security-events';
 import { SecretsService } from '../security/secrets.service';
 import { SecurityEventsService } from '../security/security-events.service';
 import {
-  PIN_OF_BUSINESS,
+  PIN_UNIQUE,
   ProfessionalPin,
 } from './entities/professional-pin.entity';
 import { ProfessionalSession } from './entities/professional-session.entity';
-import {
-  drawPin,
-  MAX_DRAWS,
-  PIN_OF_OTHER_DOCTOR,
-  whyNotChoosePin,
-} from './helpers/pin';
+import { drawV2Pin, formatPin, MAX_DRAWS, v2PinInput } from './helpers/pin';
+
+/** D3: el PIN ya no se escribe a mano. */
+export const PIN_WRITE_GONE = 'Los PIN ahora los genera el sistema.';
 
 export const PIN_SECTION = 'professional-pins';
 
@@ -50,7 +49,12 @@ export function revokeSessionsOf(
   );
 }
 
-/** La huella del PIN dentro de su negocio: dos negocios pueden repetirlo. */
+/** La huella del PIN nuevo (SPEC-37): sin negocio, única en la plataforma. */
+export function v2PinFingerprint(secrets: SecretsService, pin: string): string {
+  return secrets.fingerprint(v2PinInput(pin));
+}
+
+/** La huella del PIN viejo (`v1`) dentro de su negocio. */
 export function pinFingerprint(
   secrets: SecretsService,
   businessId: string,
@@ -134,7 +138,8 @@ export class PinsService {
         pin: pin
           ? {
               isActive: pin.isActive,
-              value: showValue ? this.secrets.decrypt(pin.encrypted) : null,
+              format: pin.format,
+              value: showValue ? this.shown(pin) : null,
             }
           : null,
       };
@@ -144,33 +149,57 @@ export class PinsService {
   /** Sortea uno nuevo; el anterior deja de servir y su sesión se cierra. */
   async draw(user: AuthenticatedUser, id: string, ip: string | null) {
     const professional = await this.manageable(user, id);
+    const pin = await this.drawFor(professional);
+    await this.record(user, ip, EVENTS.PIN_ASIGNADO, professional);
+    return { pin, format: 'v2' as const };
+  }
+
+  /**
+   * "Generar los PIN nuevos" (SPEC-37, regla 11): a cada médico con PIN viejo
+   * le sortea uno `AAA-999999`. Sus sesiones abiertas se cierran.
+   */
+  async upgradeAll(user: AuthenticatedUser, ip: string | null) {
+    assertAnySection(user, PIN_SECTION);
+    assertAnySection(user, SECTION_MANAGE_PINS);
+    const businessId = requireBusiness(user);
+    const old = await this.pinRepository.find({
+      where: { businessId, format: 'v1' },
+      relations: { professional: true },
+    });
+    let upgraded = 0;
+    for (const row of old) {
+      if (!row.professional) continue;
+      await this.drawFor(row.professional, row.isActive);
+      await this.record(user, ip, EVENTS.PIN_ASIGNADO, row.professional);
+      upgraded += 1;
+    }
+    return { upgraded };
+  }
+
+  /** Sortea hasta dar con uno libre en TODA la plataforma (regla 7). */
+  private async drawFor(
+    professional: Professional,
+    isActive = true,
+  ): Promise<string> {
     for (let draw = 0; draw < MAX_DRAWS; draw += 1) {
-      const pin = drawPin();
+      const pin = drawV2Pin(professional.name);
       // Le salió el de otro médico (la huella es única): otro sorteo.
-      if (await this.put(professional, pin)) {
-        await this.record(user, ip, EVENTS.PIN_ASIGNADO, professional);
-        return { pin };
-      }
+      if (await this.put(professional, pin, isActive)) return formatPin(pin);
     }
     throw new BadRequestException(
       'No se pudo sortear un PIN libre. Vuelve a intentarlo.',
     );
   }
 
-  /** El que escribió el administrador, con las mismas reglas del sorteo. */
-  async write(
-    user: AuthenticatedUser,
-    id: string,
-    pin: string,
-    ip: string | null,
-  ) {
-    const professional = await this.manageable(user, id);
-    const problem = whyNotChoosePin(pin);
-    if (problem) throw new BadRequestException(problem);
-    if (!(await this.put(professional, pin)))
-      throw new BadRequestException(PIN_OF_OTHER_DOCTOR);
-    await this.record(user, ip, EVENTS.PIN_ESCRITO, professional);
-    return { ok: true };
+  /** El valor para dictarlo: `JPG-482193`, o los 6 dígitos del viejo. */
+  private shown(pin: ProfessionalPin): string | null {
+    const value = this.secrets.decrypt(pin.encrypted);
+    return value ? formatPin(value) : null;
+  }
+
+  /** D3: ya no se escribe a mano (el "ya está en uso" delataría otros hospitales). */
+  write(): never {
+    throw new GoneException(PIN_WRITE_GONE);
   }
 
   async setActive(
@@ -227,11 +256,14 @@ export class PinsService {
   }
 
   /** Pone el PIN y cierra sus sesiones; `false` si ya es de otro médico. */
-  private async put(professional: Professional, pin: string): Promise<boolean> {
+  private async put(
+    professional: Professional,
+    pin: string,
+    isActive = true,
+  ): Promise<boolean> {
     const { id: professionalId, businessId } = professional;
-    const fingerprint = pinFingerprint(this.secrets, businessId, pin);
+    const fingerprint = v2PinFingerprint(this.secrets, pin);
     const taken = await this.pinRepository.existsBy({
-      businessId,
       fingerprint,
       professionalId: Not(professionalId),
     });
@@ -245,7 +277,8 @@ export class PinsService {
             businessId,
             fingerprint,
             encrypted: this.secrets.encrypt(pin),
-            isActive: true,
+            format: 'v2',
+            isActive,
           },
           ['professionalId'],
         );
@@ -255,7 +288,7 @@ export class PinsService {
       return true;
     } catch (error) {
       // Otro lo tomó en medio: el índice único es la garantía.
-      if (isUniqueViolation(error, PIN_OF_BUSINESS)) return false;
+      if (isUniqueViolation(error, PIN_UNIQUE)) return false;
       throw error;
     }
   }

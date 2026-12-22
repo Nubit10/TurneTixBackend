@@ -13,6 +13,9 @@ import { EndOfDayModule } from './jobs/end-of-day/end-of-day.module';
 import { CommonModule } from './common/common.module';
 import { SecurityModule } from './security/security.module';
 import { ScreensModule } from './screens/screens.module';
+import { RoomsModule } from './rooms/rooms.module';
+import { IdentityProvidersModule } from './identity-providers/identity-providers.module';
+import { IntegrationsModule } from './integrations/integrations.module';
 import { VoiceEngineModule, VoiceModule } from './voice/voice.module';
 import { SeedModule } from './seed/seed.module';
 import { UsersModule } from './users/users.module';
@@ -31,6 +34,8 @@ import { TicketsModule } from './tickets/tickets.module';
 
 import { HistoryModule } from './history/history.module';
 import { ReportsModule } from './reports/reports.module';
+import { CounterModule } from './counter/counter.module';
+import { StatisticsModule } from './statistics/statistics.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -60,6 +65,9 @@ import { ReportsModule } from './reports/reports.module';
     BlockedDevicesModule,
     BoardModule,
     ScreensModule,
+    RoomsModule,
+    IntegrationsModule,
+    IdentityProvidersModule,
     VoiceEngineModule,
     VoiceModule,
     MediaModule,
@@ -83,6 +91,8 @@ import { ReportsModule } from './reports/reports.module';
     EndOfDayModule,
     HistoryModule,
     ReportsModule,
+    CounterModule,
+    StatisticsModule,
   ],
 })
 export class AppModule {}

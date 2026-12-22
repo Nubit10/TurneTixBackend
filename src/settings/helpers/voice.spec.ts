@@ -7,7 +7,6 @@ import {
   nameForVoice,
   officeSaid,
   sanitizePhrase,
-  spokenCode,
   storedVoice,
   type VoiceInput,
   voiceIdOf,
@@ -24,7 +23,7 @@ const slot = (over: Partial<VoiceInput> = {}): VoiceInput => ({
   serviceId: 's1',
   serviceName: 'CONSULTA EXTERNA',
   professionalName: 'CARLOS RAMIREZ',
-  code: 'C-007',
+  ticketId: 't7',
   timesCalled: 1,
   calledAt: '2026-12-09T14:00:00.000Z',
   patientName: 'MARIA DEL CARMEN LOPEZ DIAZ',
@@ -41,7 +40,7 @@ describe('voz del llamado (SPEC-22)', () => {
     expect(storedVoice('x')).toEqual(defaultVoice());
     const read = storedVoice({
       enabled: false,
-      pieces: ['code', 'code'],
+      pieces: ['office', 'office'],
       speed: 9,
       gender: 'male',
       officePhrase: '',
@@ -63,7 +62,7 @@ describe('voz del llamado (SPEC-22)', () => {
       /al menos/,
     );
     expect(
-      voiceProblem(voice({ pieces: ['code', 'code'] }), ids, offices),
+      voiceProblem(voice({ pieces: ['office', 'office'] }), ids, offices),
     ).toMatch(/una sola vez/);
     expect(
       voiceProblem(voice({ officePhrase: 'x'.repeat(81) }), ids, offices),
@@ -106,11 +105,6 @@ describe('voz del llamado (SPEC-22)', () => {
     expect(nameForVoice('ANA RUIZ', 'short')).toBe('Ana Ruiz');
   });
 
-  it('el turno sin ceros', () => {
-    expect(spokenCode('C-007')).toBe('C 7');
-    expect(spokenCode('od12')).toBe('OD 12');
-  });
-
   it('la frase de partida: nombre y consultorio', () => {
     expect(callText(voice(), slot({ patientName: 'MARIA LOPEZ DIAZ' }))).toBe(
       'María López, consultorio número 3.',
@@ -128,6 +122,23 @@ describe('voz del llamado (SPEC-22)', () => {
     expect(officeSaid(v, slot({ officeId: 'o3' }))).toBe('ruta materna');
   });
 
+  it('SPEC-43: con nombre en pantalla dice ese, sin frase ni número', () => {
+    const named = slot({
+      officeName: 'Obstetricia',
+      officeNumber: null,
+      namedOnScreen: true,
+    });
+    expect(officeSaid(voice(), named)).toBe('Obstetricia');
+    // Aunque el servicio tenga su propia frase.
+    const own = voice({
+      officePhraseByService: { [named.serviceId]: 'puerta número {number}' },
+    });
+    expect(officeSaid(own, named)).toBe('Obstetricia');
+    // Lo "dicho" para ese consultorio sigue mandando.
+    const said = voice({ officeSaidAs: { [named.officeId]: 'ruta materna' } });
+    expect(officeSaid(said, named)).toBe('ruta materna');
+  });
+
   it('frase por servicio (D2), con y sin número', () => {
     const v = voice({
       officePhraseByService: { s2: 'consultorio número {number}, odontología' },
@@ -138,21 +149,21 @@ describe('voz del llamado (SPEC-22)', () => {
       'consultorio odontología',
     );
     // El servicio no se repite si la frase ya lo nombra.
-    expect(
-      callText({ ...v, pieces: ['code', 'office', 'service'] }, odonto),
-    ).toBe('Turno C 7, consultorio número 3, odontología.');
-    expect(
-      callText({ ...v, pieces: ['code', 'office', 'service'] }, slot()),
-    ).toBe('Turno C 7, consultorio número 3, Consulta Externa.');
+    expect(callText({ ...v, pieces: ['office', 'service'] }, odonto)).toBe(
+      'Consultorio número 3, odontología.',
+    );
+    expect(callText({ ...v, pieces: ['office', 'service'] }, slot())).toBe(
+      'Consultorio número 3, Consulta Externa.',
+    );
   });
 
-  it('lo que falta se cambia: sin nombre el turno, sin programa el servicio', () => {
-    const v = voice({ pieces: ['patient', 'code', 'program', 'professional'] });
+  it('lo que falta se cambia: sin nombre, "Siguiente paciente"; sin programa, el servicio', () => {
+    const v = voice({ pieces: ['patient', 'program', 'professional'] });
     expect(callText(v, slot({ patientName: null, program: 'PYM' }))).toBe(
-      'Turno C 7, Pym, con Carlos Ramírez.',
+      'Siguiente paciente, Pym, con Carlos Ramírez.',
     );
     expect(callText(v, slot({ patientName: null }))).toBe(
-      'Turno C 7, Consulta Externa, con Carlos Ramírez.',
+      'Siguiente paciente, Consulta Externa, con Carlos Ramírez.',
     );
     expect(
       callText(

@@ -5,7 +5,6 @@ import {
   hashSecret,
   isEasyScreenPin,
   isValidScreenPin,
-  newScreenName,
   publishedAppVersion,
   readScreenToken,
   shouldNoteConnection,
@@ -34,7 +33,8 @@ describe('PIN de los televisores', () => {
 
 describe('token del televisor', () => {
   it('se lee de vuelta y guarda solo la huella del secreto', () => {
-    const { id, token, tokenHash } = createScreenToken();
+    const id = '3f2b8a4e-9c1d-4e5f-8a7b-6c5d4e3f2a1b';
+    const { token, tokenHash } = createScreenToken(id);
     const read = readScreenToken(token);
     expect(read?.id).toBe(id);
     expect(hashSecret(read!.secret)).toBe(tokenHash);
@@ -73,8 +73,6 @@ describe('la app y las conexiones', () => {
       url: null,
     });
   });
-
-  it('nombre del que nace', () => expect(newScreenName(2)).toBe('Televisor 3'));
 
   it('anota como mucho una vez por minuto, o ya con otra versión', () => {
     const at = new Date(0);

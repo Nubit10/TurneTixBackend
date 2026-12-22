@@ -116,7 +116,7 @@ async function main() {
   }
   // Médicos con un turno abierto hoy (ya llamaron a alguien): no se tocan.
   const board = must(await http('GET', '/tickets/board', { token: admin }), 'Leer la cartelera');
-  for (const s of board.slots ?? []) if (s.code && s.professionalId) busy.add(s.professionalId);
+  for (const s of board.slots ?? []) if (s.ticketId && s.professionalId) busy.add(s.professionalId);
 
   // Uno por consultorio, los de más citas primero.
   const seenOffice = new Set();
@@ -182,7 +182,7 @@ async function main() {
       const t = ticket.ticket ?? ticket;
       done += 1;
       console.log(
-        `${String(done).padStart(2)}. ${t.code ?? '?'}  ${t.patientName ?? ''}  →  ${doctor.office} (${name})`,
+        `${String(done).padStart(2)}. ${t.patientName ?? '?'}  →  ${doctor.office} (${name})`,
       );
 
       await http('DELETE', '/doctor/session', { token, headers: device });

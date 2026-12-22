@@ -1,4 +1,9 @@
 import {
+  publicName,
+  ticketIdentity,
+  patientRef,
+} from '../tickets/helpers/ticket-order';
+import {
   BadRequestException,
   ConflictException,
   HttpStatus,
@@ -21,6 +26,7 @@ import { shiftFromTimes } from '../appointments/helpers/booking-shift';
 import { todayIn, wallClockOf } from '../appointments/helpers/local-time';
 import { AppointmentStatus } from '../appointments/interfaces/appointment-status';
 import { BoardService } from '../board/board.service';
+import { calledSlot } from '../board/helpers/board-photo';
 import { voiceIdOf } from '../settings/helpers/voice';
 import { Business } from '../businesses/entities/business.entity';
 import type { DoctorSession } from '../doctor-access/doctor-session.service';
@@ -37,7 +43,7 @@ import {
   type RealtimeEvent,
   seatOf,
 } from '../realtime/interfaces/realtime-event';
-import { effectiveNumber } from '../offices/helpers/office-number';
+import { officeOnScreen } from '../offices/helpers/office-number';
 import { Service } from '../services/entities/service.entity';
 import { SettingsService } from '../settings/settings.service';
 import { Ticket } from '../tickets/entities/ticket.entity';
@@ -86,10 +92,12 @@ const STATUS_NAME: Record<TicketStatus, string> = {
 export function toDoctorTicket(ticket: Ticket, timeZone: string) {
   return {
     id: ticket.id,
-    code: ticket.code,
+    ...ticketIdentity(ticket),
     status: ticket.status,
     patientName: ticket.patientName,
     appointmentId: ticket.appointmentId,
+    // SPEC-41: se la envió admisiones (sin cita).
+    fromAdmissions: ticket.referredFromId !== null,
     appointmentTime: ticket.appointmentAt
       ? wallClockOf(ticket.appointmentAt, timeZone).time
       : null,
@@ -171,8 +179,8 @@ export class TicketCallsService {
         open,
         body.openTicketId,
         ctx.timeZone,
-        (code) =>
-          `El paciente del turno ${code} ya fue llamado y sigue en atención. Ciérralo o repítelo antes de llamar al siguiente.`,
+        (patient) =>
+          `Ya llamaste a ${patient} y sigue en atención. Cierra o repite ese llamado antes de llamar al siguiente.`,
       );
 
       const queue = await this.queueOf(m, doctor, ctx.today);
@@ -207,7 +215,7 @@ export class TicketCallsService {
     if (!done) throw new NotFoundException('No hay pacientes en espera.');
     if (!done.alreadyApplied) {
       await this.recordCall(doctor, done, office);
-      await this.announce(doctor, done.ticket, false, ctx.today);
+      await this.announce(doctor, done.ticket, false);
     }
     return ticketId
       ? this.answer(done, ctx)
@@ -247,7 +255,7 @@ export class TicketCallsService {
       profesional: doctor.name,
       vecesLlamado: after.timesCalled,
     });
-    await this.announce(doctor, after, true, ctx.today);
+    await this.announce(doctor, after, true);
     return this.answer({ ticket: after, alreadyApplied: false }, ctx);
   }
 
@@ -274,8 +282,8 @@ export class TicketCallsService {
         open,
         body.openTicketId,
         ctx.timeZone,
-        (code) =>
-          `Tu pantalla no estaba al día: tienes en atención al paciente del turno ${code}. Revísalo antes de volver a llamar a otro paciente.`,
+        (patient) =>
+          `Tu pantalla no estaba al día: tienes en atención a ${patient}. Revisa ese llamado antes de volver a llamar a otro paciente.`,
       );
       const now = new Date();
       if (open) await this.tickets.closeAutomatically(m, open.id, now, null);
@@ -291,7 +299,7 @@ export class TicketCallsService {
       if (!reopened.affected) {
         const real = await m.findOneByOrFail(Ticket, { id });
         throw new ConflictException(
-          `El turno ${real.code} cambió mientras lo llamabas (ahora está ${STATUS_NAME[real.status]}). Revisa tu pantalla.`,
+          `El estado de ${patientRef(real)} cambió mientras llamabas (ahora está ${STATUS_NAME[real.status]}). Revisa tu pantalla.`,
         );
       }
       // El cierre ya no vale: su cita deja de estar atendida.
@@ -311,8 +319,7 @@ export class TicketCallsService {
         vecesLlamado: done.ticket.timesCalled,
         estadoAnterior: done.origin,
       });
-    if (!done.alreadyApplied)
-      await this.announce(doctor, done.ticket, false, ctx.today);
+    if (!done.alreadyApplied) await this.announce(doctor, done.ticket, false);
     return this.answer(done, ctx);
   }
 
@@ -513,13 +520,13 @@ export class TicketCallsService {
     open: Ticket | null,
     expected: string | null,
     timeZone: string,
-    message: (code: string) => string,
+    message: (patient: string) => string,
   ) {
     if (!open || open.id === expected) return;
     throw new ConflictException({
       statusCode: HttpStatus.CONFLICT,
       code: 'stale_screen',
-      message: message(open.code),
+      message: message(patientRef(open)),
       openTicket: toDoctorTicket(open, timeZone),
     });
   }
@@ -691,15 +698,10 @@ export class TicketCallsService {
 
   /**
    * `ticket.called` con la casilla del llamado, la misma que trae la foto de
-   * la cartelera (SPEC-19): con los datos del paciente solo si una columna
-   * activa los pide.
+   * la cartelera (SPEC-19): con el nombre siempre (SPEC-42) y el documento
+   * solo si una columna activa lo pide.
    */
-  private announce(
-    doctor: DoctorSession,
-    ticket: Ticket,
-    repeated: boolean,
-    today: string,
-  ) {
+  private announce(doctor: DoctorSession, ticket: Ticket, repeated: boolean) {
     return this.realtime.publishSafely(doctor.businessId, async () => {
       if (!ticket.officeId) return [];
       const found = await this.board.slotOf(
@@ -707,38 +709,39 @@ export class TicketCallsService {
         ticket.officeId,
         ticket.professionalId,
       );
-      const slot = found?.slot;
-      if (slot?.code && slot.calledAt) {
+      const slot = calledSlot(found?.slot);
+      if (slot) {
         const event: RealtimeEvent = {
           type: 'ticket.called',
           repeated,
-          slot: { ...slot, code: slot.code, calledAt: slot.calledAt },
+          slot,
           ...(found?.voice ? { voice: found.voice } : {}),
         };
         return [event];
       }
-      // El consultorio no se ve en la cartelera (fuera de uso): sin datos del paciente.
-      const [office, service, queue] = await Promise.all([
+      // El consultorio no se ve en la cartelera (fuera de uso): leído aparte.
+      const [office, service] = await Promise.all([
         this.manager.findOneBy(Office, { id: ticket.officeId }),
         this.manager.findOneBy(Service, { id: ticket.serviceId }),
-        this.queueOf(this.manager, doctor, today),
       ]);
       if (!office) return [];
+      const shown = officeOnScreen(office);
       const base = {
         officeId: office.id,
-        officeName: office.name,
-        officeNumber: effectiveNumber(office),
+        officeName: shown.name,
+        officeNumber: shown.number,
         seat: seatOf(office.id, ticket.professionalId),
         serviceId: ticket.serviceId,
         serviceName: service?.name ?? '',
         professionalId: ticket.professionalId,
         professionalName: doctor.name,
-        code: ticket.code,
+        ticketId: ticket.id,
         calledAt: (ticket.calledAt ?? new Date()).toISOString(),
         timesCalled: ticket.timesCalled,
       };
       const voice = await this.board.voiceFor(doctor.businessId, {
         ...base,
+        namedOnScreen: !!office.screenName,
         patientName: ticket.patientName,
       });
       const event: RealtimeEvent = {
@@ -746,7 +749,9 @@ export class TicketCallsService {
         repeated,
         slot: {
           ...base,
-          nextCode: queue[0]?.code ?? null,
+          publicName: publicName(ticket.patientName, ticket.patientFirstName),
+          place: shown.name,
+          patientName: ticket.patientName?.trim() || null,
           voiceId: voiceIdOf(base),
         },
         ...(voice ? { voice } : {}),
@@ -787,7 +792,7 @@ export class TicketCallsService {
         businessId: doctor.businessId,
         type,
         success: true,
-        identifier: ticket.code,
+        identifier: ticket.id,
         detail,
       });
     } catch {

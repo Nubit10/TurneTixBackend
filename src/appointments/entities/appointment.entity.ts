@@ -22,6 +22,8 @@ export const APPOINTMENT_OF_DAY = 'appointment_of_day';
 export const APPOINTMENTS_MANUAL_SLOT = 'appointments_manual_slot';
 export const APPOINTMENT_PROFESSIONAL_FK = 'appointments_professional_fk';
 export const APPOINTMENT_SERVICE_FK = 'appointments_service_fk';
+export const APPOINTMENT_EXTERNAL_ID =
+  'appointments_business_external_id_unique';
 
 /** La cita de un paciente (monolito: `Cita`). Cancelar no la borra. */
 @Entity('appointments')
@@ -38,6 +40,10 @@ export const APPOINTMENT_SERVICE_FK = 'appointments_service_fk';
     where: `"origin" = 'MANUAL' AND "status" <> 'CANCELLED'`,
   },
 )
+@Index(APPOINTMENT_EXTERNAL_ID, ['businessId', 'externalId'], {
+  unique: true,
+  where: `"externalId" IS NOT NULL`,
+})
 @Index(['businessId', 'date'])
 @Index(['businessId', 'date', 'professionalId'])
 @Index(['businessId', 'patientDocument'])
@@ -101,6 +107,10 @@ export class Appointment {
     default: AppointmentOrigin.MANUAL,
   })
   origin: AppointmentOrigin;
+
+  /** El id de la cita en el sistema del negocio (SPEC-32). */
+  @Column('text', { nullable: true })
+  externalId: string | null;
 
   /** Procedimiento y código CUPS del reporte (SPEC-10). */
   @Column('text', { nullable: true })

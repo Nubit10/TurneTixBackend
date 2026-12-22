@@ -1,4 +1,4 @@
-import { ScreenGroupService } from '../screen-groups/entities/screen-group-service.entity';
+import { Office } from '../offices/entities/office.entity';
 import {
   BadRequestException,
   Injectable,
@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import {
   Appointment,
   APPOINTMENT_SERVICE_FK,
@@ -37,16 +37,10 @@ import { SecurityEventsService } from '../security/security-events.service';
 import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { QueueMode } from './interfaces/queue-mode';
-import {
-  Service,
-  SERVICE_NAME_UNIQUE,
-  SERVICE_PREFIX_UNIQUE,
-} from './entities/service.entity';
+import { Service, SERVICE_NAME_UNIQUE } from './entities/service.entity';
 
 export const SERVICE_NOT_FOUND = 'El servicio indicado no existe.';
 const nameTaken = (name: string) => `Ya existe un servicio llamado "${name}".`;
-const prefixTaken = (prefix: string) =>
-  `El prefijo ${prefix} ya lo usa otro servicio.`;
 const hasAppointments = (name: string) =>
   `${name} tiene citas agendadas. Cancélalas o desactiva el servicio.`;
 const hasAppointmentHistory = (name: string) =>
@@ -63,8 +57,6 @@ const HAS_SPECIALTIES =
 
 /** Catálogo de servicios del negocio (SPEC-04). */
 
-const USED_BY_SCREEN =
-  'Este servicio no se puede borrar porque lo usa un televisor.';
 @Injectable()
 export class ServicesService {
   private readonly logger = new Logger(ServicesService.name);
@@ -92,21 +84,17 @@ export class ServicesService {
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
-    const prefix = dto.prefix.toUpperCase();
     await this.ensureNameFree(businessId, dto.name);
-    await this.ensurePrefixFree(businessId, prefix);
 
     const service = this.serviceRepository.create({
       businessId,
       name: dto.name,
-      prefix,
       queueMode: dto.queueMode,
       isActive: dto.isActive ?? true,
     });
     await this.save(service);
 
     await this.record(user, ip, EVENTS.SERVICIO_CREADO, service.name, {
-      prefix: service.prefix,
       queueMode: service.queueMode,
     });
     return toPublicService(service);
@@ -126,14 +114,12 @@ export class ServicesService {
       await this.ensureNameFree(businessId, dto.name, id);
       service.name = dto.name;
     }
-    if (dto.prefix !== undefined) {
-      const prefix = dto.prefix.toUpperCase();
-      // El número del turno sigue donde iba el prefijo nuevo (módulo 6).
-      if (prefix !== service.prefix)
-        await this.ensurePrefixFree(businessId, prefix, id);
-      service.prefix = prefix;
-    }
     if (dto.queueMode !== undefined && dto.queueMode !== service.queueMode) {
+      // SPEC-36: Admisiones es de fila compartida (por sala).
+      if (service.isAdmissions)
+        throw new BadRequestException(
+          'Admisiones atiende por orden de llegada: no se puede pasar a cita.',
+        );
       await this.ensureQueueModeCanChange(service, dto.queueMode);
       service.queueMode = dto.queueMode;
     }
@@ -201,6 +187,14 @@ export class ServicesService {
   private async ensureCanBeDeleted(service: Service): Promise<void> {
     const where = { businessId: service.businessId, serviceId: service.id };
     const manager = this.serviceRepository.manager;
+    // SPEC-36: sus puestos viven en las salas.
+    if (
+      service.isAdmissions &&
+      (await manager.existsBy(Office, { ...where, roomId: Not(IsNull()) }))
+    )
+      throw new BadRequestException(
+        'Es el servicio de admisiones y tiene ventanillas en las salas. Bórralas primero en Salas.',
+      );
     const professionals = await this.professionalsOf(service);
     if (professionals > 0)
       throw new BadRequestException(
@@ -217,8 +211,6 @@ export class ServicesService {
       })
     )
       throw new BadRequestException(hasAppointments(service.name));
-    if (await manager.existsBy(ScreenGroupService, { serviceId: service.id }))
-      throw new BadRequestException(USED_BY_SCREEN);
   }
 
   /**
@@ -278,28 +270,13 @@ export class ServicesService {
     if (taken) throw new BadRequestException(nameTaken(name.trim()));
   }
 
-  private async ensurePrefixFree(
-    businessId: string,
-    prefix: string,
-    exceptId?: string,
-  ) {
-    const taken = await this.serviceRepository.existsBy({
-      businessId,
-      prefix,
-      ...(exceptId ? { id: Not(exceptId) } : {}),
-    });
-    if (taken) throw new BadRequestException(prefixTaken(prefix));
-  }
-
-  /** La base defiende las unicidades si dos guardan a la vez: mismo mensaje. */
+  /** La base defiende el nombre único si dos guardan a la vez: mismo mensaje. */
   private async save(service: Service) {
     try {
       await this.serviceRepository.save(service);
     } catch (error) {
       if (isUniqueViolation(error, SERVICE_NAME_UNIQUE))
         throw new BadRequestException(nameTaken(service.name));
-      if (isUniqueViolation(error, SERVICE_PREFIX_UNIQUE))
-        throw new BadRequestException(prefixTaken(service.prefix));
       handleDBErrors(error, this.logger);
     }
   }
@@ -325,7 +302,6 @@ export function toPublicService(service: Service) {
   return {
     id: service.id,
     name: service.name,
-    prefix: service.prefix,
     queueMode: service.queueMode,
     isActive: service.isActive,
     createdAt: service.createdAt,

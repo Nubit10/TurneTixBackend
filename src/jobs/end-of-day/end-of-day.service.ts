@@ -192,7 +192,7 @@ export class EndOfDayService {
       return closed;
     } catch (error) {
       this.logger.error(
-        `No se pudo cerrar el turno ${ticket.code} (${ticket.id})`,
+        `No se pudo cerrar el turno ${ticket.id}`,
         error instanceof Error ? error.stack : String(error),
       );
       return false;

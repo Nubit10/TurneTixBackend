@@ -13,7 +13,6 @@ const close = (over: Partial<UnrecordedClose> = {}): UnrecordedClose => ({
   queuedAt: new Date(T0).toISOString(),
   businessId: 'b1',
   professionalId: 'p1',
-  code: 'A-001',
   professional: 'Ana',
   office: 'Consultorio 1',
   day: '2026-12-08',

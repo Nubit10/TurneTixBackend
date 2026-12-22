@@ -10,32 +10,34 @@ import {
 } from 'typeorm';
 import { Appointment } from '../../appointments/entities/appointment.entity';
 import { Office } from '../../offices/entities/office.entity';
+import { Room } from '../../rooms/entities/room.entity';
 import { Professional } from '../../professionals/entities/professional.entity';
 import { Service } from '../../services/entities/service.entity';
 import { TicketStatus } from '../interfaces/ticket-status';
 
-/** El código no se repite en el día de un negocio. */
-export const TICKET_CODE_OF_DAY = 'tickets_business_date_code_unique';
+/** SPEC-41: un turno de admisión se envía a un solo lugar a la vez. */
+export const TICKET_REFERRAL_UNIQUE = 'tickets_referred_from_unique';
 
 /**
  * El turno de un paciente (monolito: `Turno`). Nace al registrar su llegada
- * (SPEC-13); llamarlo y cerrarlo, SPEC-15.
+ * (SPEC-13); llamarlo y cerrarlo, SPEC-15. Sin código ni número (SPEC-42): se
+ * llama a la persona por su nombre y se identifica con su `id`.
  */
 @Entity('tickets')
-@Index(TICKET_CODE_OF_DAY, ['businessId', 'date', 'code'], { unique: true })
 @Index(['businessId', 'date', 'status'])
 @Index(['businessId', 'date', 'professionalId', 'status'])
 @Index(['appointmentId'])
+@Index(['businessId', 'date', 'roomId', 'status'])
+@Index(TICKET_REFERRAL_UNIQUE, ['referredFromId'], {
+  unique: true,
+  where: `"referredFromId" IS NOT NULL AND "status" <> 'CANCELLED'`,
+})
 export class Ticket {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column('uuid')
   businessId: string;
-
-  /** `PREFIJO-001`: reinicia cada día. */
-  @Column('varchar', { length: 16 })
-  code: string;
 
   @Column('uuid')
   serviceId: string;
@@ -80,6 +82,35 @@ export class Ticket {
   /** Solo para pantallas con sesión; a la pública no viaja. */
   @Column('text', { nullable: true })
   patientName: string | null;
+
+  // --- Admisiones (SPEC-36) ---
+
+  /** La sala a la que va (turno de admisión). Null en los demás turnos. */
+  @Column('uuid', { nullable: true })
+  roomId: string | null;
+
+  @ManyToOne(() => Room, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'roomId' })
+  room?: Room | null;
+
+  /** El nombre (sin apellido) tal como se registró: `patientName` lo trae completo. */
+  @Column('text', { nullable: true })
+  patientFirstName: string | null;
+
+  /** Quién lo registró (`userId`): portero, admisionista o administrador. */
+  @Column('uuid', { nullable: true })
+  registeredBy: string | null;
+
+  /**
+   * SPEC-41: el turno de admisión del que viene (en el turno del MÉDICO, que
+   * nace sin cita cuando la admisionista le envía a la persona).
+   */
+  @Column('uuid', { nullable: true })
+  referredFromId: string | null;
+
+  @ManyToOne(() => Ticket, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'referredFromId' })
+  referredFrom?: Ticket | null;
 
   // --- Llamado y cierre (SPEC-15): al llegar nacen vacíos ---
 

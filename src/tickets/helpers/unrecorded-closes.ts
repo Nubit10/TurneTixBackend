@@ -25,11 +25,11 @@ export interface ReportedClose {
   queuedAt: string;
 }
 
-/** Sin nombre ni documento del paciente: el código basta para buscarlo. */
+/** Con el nombre (SPEC-42: es como se reconoce), nunca el documento. */
 export interface UnrecordedClose extends ReportedClose {
   businessId: string;
   professionalId: string;
-  code: string;
+  patientName?: string | null;
   professional: string;
   office: string | null;
   /** Día del turno (del negocio), para olvidar lo de días anteriores. */

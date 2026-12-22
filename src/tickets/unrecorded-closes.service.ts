@@ -63,7 +63,7 @@ export class UnrecordedClosesService {
             ...close,
             businessId: doctor.businessId,
             professionalId: doctor.professionalId,
-            code: ticket.code,
+            patientName: ticket.patientName?.trim() || null,
             professional: doctor.name,
             office: ticket.officeId
               ? (officeNames.get(ticket.officeId) ?? null)
@@ -108,10 +108,9 @@ export class UnrecordedClosesService {
         businessId,
         type: EVENTS.CIERRE_SIN_REGISTRAR,
         success: false,
-        identifier: close.code,
+        identifier: close.ticketId,
         detail: {
           turnoId: close.ticketId,
-          codigo: close.code,
           tipo: close.type,
           encoladoEn: close.queuedAt,
           profesionalId: close.professionalId,
@@ -142,11 +141,11 @@ export class UnrecordedClosesService {
   }
 }
 
-/** Sin nombre ni documento del paciente. */
+/** SPEC-42: con el nombre, que es como se reconoce; sin documento. */
 function toNotice(close: UnrecordedClose) {
   return {
     ticketId: close.ticketId,
-    code: close.code,
+    patientName: close.patientName ?? null,
     type: close.type,
     queuedAt: close.queuedAt,
     professional: close.professional,

@@ -18,7 +18,6 @@ import {
 const TODAY = '2026-12-09';
 
 const ticket = (over: Partial<Parameters<typeof decideClose>[0]> = {}) => ({
-  code: 'C-007',
   status: TicketStatus.CALLED,
   date: TODAY,
   autoClosed: false,
@@ -55,7 +54,7 @@ describe('decideClose', () => {
         TicketStatus.ABSENT,
         TODAY,
       ),
-    ).toThrow('todavía no ha sido llamado');
+    ).toThrow('Todavía no has llamado a este paciente.');
     expect(() =>
       decideClose(ticket({ date: '2026-12-08' }), TicketStatus.ABSENT, TODAY),
     ).toThrow(BadRequestException);

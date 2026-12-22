@@ -2,11 +2,11 @@
  * EL PIN Y EL TOKEN DE LOS TELEVISORES (SPEC-20; monolito:
  * `lib/pantallas/reglas.ts`, `forma.ts`, `version-app.ts`). Puro.
  *
- * Un PIN fijo de 3 dígitos por negocio: se escribe con el control remoto. Lo
- * sortea el sistema, nunca uno fácil. Después del PIN, un token de verdad:
+ * Un PIN de 3 dígitos por televisor (SPEC-30): se escribe con el control
+ * remoto. Lo sortea el sistema, nunca uno fácil. Después del PIN, un token de verdad:
  * `<id>.<secreto>` con 32 bytes al azar; en la base solo su SHA-256.
  */
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 export const SCREEN_PIN_DIGITS = 3;
 
@@ -46,14 +46,13 @@ export const screenPinInput = (businessId: string, pin: string) =>
 export const hashSecret = (secret: string) =>
   createHash('sha256').update(secret).digest('hex');
 
-export function createScreenToken(): {
-  id: string;
+/** El token de ESE televisor (SPEC-30: el televisor ya existe). */
+export function createScreenToken(id: string): {
   token: string;
   tokenHash: string;
 } {
-  const id = randomUUID();
   const secret = randomBytes(32).toString('base64url');
-  return { id, token: `${id}.${secret}`, tokenHash: hashSecret(secret) };
+  return { token: `${id}.${secret}`, tokenHash: hashSecret(secret) };
 }
 
 const TOKEN_SHAPE = /^([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/;
@@ -87,10 +86,6 @@ export function publishedAppVersion(env: {
     url: url && url.startsWith('https://') ? url : null,
   };
 }
-
-/** "Televisor N" para el que nace: los vinculados alguna vez + 1. */
-export const newScreenName = (linkedEver: number) =>
-  `Televisor ${linkedEver + 1}`;
 
 /** Como mucho una anotación por minuto, o ya si cambió la versión de la app. */
 export const CONNECTION_NOTE_MS = 60_000;

@@ -9,9 +9,13 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Professional } from '../../professionals/entities/professional.entity';
+import type { PinFormat } from '../helpers/pin';
 
-/** Dos médicos del mismo negocio no comparten PIN. */
-export const PIN_OF_BUSINESS = 'professional_pins_business_fingerprint_unique';
+/**
+ * Dos médicos nunca comparten huella (SPEC-37): la del PIN nuevo no lleva
+ * negocio (única en la plataforma); la del viejo sí, y tampoco se repite.
+ */
+export const PIN_UNIQUE = 'professional_pins_fingerprint_unique';
 
 /**
  * El PIN de un médico (SPEC-14; monolito: `PinProfesional`). La huella es lo
@@ -19,7 +23,8 @@ export const PIN_OF_BUSINESS = 'professional_pins_business_fingerprint_unique';
  * dictarlo.
  */
 @Entity('professional_pins')
-@Index(PIN_OF_BUSINESS, ['businessId', 'fingerprint'], { unique: true })
+@Index(PIN_UNIQUE, ['fingerprint'], { unique: true })
+@Index(['businessId'])
 export class ProfessionalPin {
   @PrimaryColumn('uuid')
   professionalId: string;
@@ -36,6 +41,10 @@ export class ProfessionalPin {
 
   @Column('text')
   encrypted: string;
+
+  /** `v1` = 6 dígitos con el código del negocio (transición, D2); `v2` = `AAA-999999`. */
+  @Column({ type: 'enum', enum: ['v1', 'v2'], default: 'v1' })
+  format: PinFormat;
 
   @Column('bool', { default: true })
   isActive: boolean;

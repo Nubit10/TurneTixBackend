@@ -11,10 +11,11 @@ import { TooManyRequests } from './helpers/request-throttle';
  *   3. Un techo global de consultas pesadas a la vez: la que no cabe recibe
  *      503 en el acto, sin cola (una cola solo retrasa el problema).
  *
- * `estadisticas` no se porta: está fuera de la migración. `history` es el
- * Historial y los Reportes (SPEC-27), con un solo cupo.
+ * `history` es el Historial y los Reportes (SPEC-27), con un solo cupo;
+ * `statistics`, las Estadísticas (SPEC-29), con los cupos del monolito.
  */
-export type HeavyQuery = 'history' | 'import' | 'purge_preview' | 'purge';
+export type HeavyQuery =
+  'history' | 'statistics' | 'import' | 'purge_preview' | 'purge';
 
 interface Limit {
   perUser: number;
@@ -28,6 +29,7 @@ const ONE_MINUTE = 60_000;
 export const HEAVY_QUERY_LIMITS: Record<HeavyQuery, Limit> = {
   // La pantalla recarga al mover un filtro: dos por segundo es mucho.
   history: { perUser: 120, perOrigin: 1200, windowMs: ONE_MINUTE },
+  statistics: { perUser: 60, perOrigin: 600, windowMs: ONE_MINUTE },
   import: { perUser: 20, perOrigin: 60, windowMs: 10 * ONE_MINUTE },
   purge_preview: { perUser: 60, perOrigin: 300, windowMs: 10 * ONE_MINUTE },
   purge: { perUser: 10, perOrigin: 30, windowMs: 10 * ONE_MINUTE },

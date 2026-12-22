@@ -4,7 +4,6 @@ import {
   arrivedLate,
   currentTicketOf,
   missedAppointment,
-  nextCode,
   QueueSpot,
   queueKeyOnArrival,
   ticketOrder,
@@ -21,7 +20,6 @@ function arrive(list: { code: string; cita: string; llega: string }[]) {
     const arrivedAt = at(llega);
     queue.push({
       id: code,
-      code,
       appointmentAt,
       arrivedAt,
       queueKey: queueKeyOnArrival({ appointmentAt, arrivedAt, waiting: queue }),
@@ -30,7 +28,7 @@ function arrive(list: { code: string; cita: string; llega: string }[]) {
   return queue;
 }
 const order = (queue: QueueSpot[]) =>
-  [...queue].sort(ticketOrder).map((t) => t.code);
+  [...queue].sort(ticketOrder).map((t) => t.id);
 
 describe('Fila del médico (SPEC-13)', () => {
   it('llegar a la hora exacta es a tiempo; un instante después, tarde', () => {
@@ -89,18 +87,16 @@ describe('Fila del médico (SPEC-13)', () => {
     ).toBe(false);
   });
 
-  it('a igual clave, por código numérico (estable, también > 999)', () => {
-    const spot = (code: string) => ({
-      code,
-      arrivedAt: at('07:00'),
+  it('SPEC-42: a igual clave, quien llegó primero y luego el id', () => {
+    const spot = (id: string, llega: string) => ({
+      id,
+      arrivedAt: at(llega),
       queueKey: at('07:00'),
       appointmentAt: at('07:00'),
     });
-    expect(order([spot('C-1000'), spot('C-999'), spot('C-002')])).toEqual([
-      'C-002',
-      'C-999',
-      'C-1000',
-    ]);
+    expect(
+      order([spot('c', '06:50'), spot('b', '06:50'), spot('d', '06:40')]),
+    ).toEqual(['d', 'b', 'c']);
   });
 
   it('cuántos van antes', () => {
@@ -110,12 +106,6 @@ describe('Fila del médico (SPEC-13)', () => {
       { code: 'C-003', cita: '07:00', llega: '07:30' },
     ]);
     expect(q.map((t) => ahead(q, t))).toEqual([1, 0, 2]);
-  });
-
-  it('código: el mayor del prefijo + 1, tres cifras, sin mirar otros prefijos', () => {
-    expect(nextCode('C', [])).toBe('C-001');
-    expect(nextCode('C', ['C-001', 'C-007', 'O-020', 'CX-050'])).toBe('C-008');
-    expect(nextCode('C', ['C-999'])).toBe('C-1000');
   });
 
   it('turno vigente: el más reciente no cancelado; si todos, el más reciente', () => {

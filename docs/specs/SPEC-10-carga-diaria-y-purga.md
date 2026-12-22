@@ -175,6 +175,8 @@ se guarda `{ row, reason }`.
     Otro número es otro consultorio. Volver a cargar el alias no crea nada.
     Si otra carga guarda el mismo alias a la vez, no falla (se ignora el
     choque del índice único). La carga **nunca** pisa el `number` puesto a mano.
+    **SPEC-43 (v2):** antes del consultorio físico, el creado a mano (sin
+    `externalKey`) que se llama igual.
 12. Nombres libres: si el nombre de un servicio o consultorio nuevo ya existe
     (comparado como en SPEC-04), se usa `"<nombre> (importado)"`,
     `"(importado 2)"`… Lo mismo con médicos.

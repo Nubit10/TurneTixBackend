@@ -4,65 +4,92 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
   Ip,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
   Put,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { RequireSection } from '../auth/decorators/require-section.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { AssignScreenGroupDto } from '../screen-groups/dto/screen-group.dto';
-import { RenameScreenDto } from './dto/screen.dto';
+import { DisplayDto, PairScreenDto, UpdateScreenDto } from './dto/screen.dto';
+import { ScreenPairingService } from './screen-pairing.service';
 import { ScreensService } from './screens.service';
 
-/** El panel "Televisores" del administrador (SPEC-20). */
+/**
+ * Un televisor en el panel "Televisores" (SPEC-30 y 31). Crearlo va en su
+ * sala: `POST /rooms/:id/screens`.
+ */
 @ApiTags('Screens')
 @Controller('screens')
 export class ScreensController {
-  constructor(private readonly screens: ScreensService) {}
+  constructor(
+    private readonly screens: ScreensService,
+    private readonly pairing: ScreenPairingService,
+  ) {}
 
-  @Get()
+  /** SPEC-38: los consultorios que ningún televisor muestra. */
+  @Get('uncovered-offices')
   @Header('Cache-Control', 'no-store')
   @RequireSection('screens')
-  list(@GetUser() user: AuthenticatedUser) {
-    return this.screens.list(user);
-  }
-
-  @Post('pin')
-  @Header('Cache-Control', 'no-store')
-  @RequireSection('screens')
-  createPin(@GetUser() user: AuthenticatedUser, @Ip() ip: string) {
-    return this.screens.createPin(user, ip || null);
+  uncovered(@GetUser() user: AuthenticatedUser) {
+    return this.screens.uncovered(user);
   }
 
   @Patch(':id')
+  @Header('Cache-Control', 'no-store')
   @RequireSection('screens')
-  rename(
+  update(
     @GetUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: RenameScreenDto,
+    @Body() dto: UpdateScreenDto,
     @Ip() ip: string,
   ) {
-    return this.screens.rename(user, id, dto.name, ip || null);
+    return this.screens.update(user, id, dto, ip || null);
   }
 
-  /** SPEC-21: a un grupo, o `null` (muestra todo). */
-  @Put(':id/group')
+  @Post(':id/pin')
+  @Header('Cache-Control', 'no-store')
   @RequireSection('screens')
-  assignGroup(
+  newPin(
     @GetUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: AssignScreenGroupDto,
     @Ip() ip: string,
   ) {
-    return this.screens.assignGroup(user, id, dto.groupId, ip || null);
+    return this.screens.newPin(user, id, ip || null);
   }
 
-  @Delete(':id')
+  /** SPEC-37/38: agrega un aparato a este televisor con el código que muestra. */
+  @Post(':id/pair')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('screens')
+  pair(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PairScreenDto,
+    @Ip() ip: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return this.pairing.pairToScreen(
+      user,
+      id,
+      dto.code,
+      ip || null,
+      response,
+      dto.name,
+    );
+  }
+
+  /** Desvincula TODOS sus aparatos; el televisor y su PIN quedan. */
+  @Post(':id/unlink')
+  @Header('Cache-Control', 'no-store')
   @RequireSection('screens')
   unlink(
     @GetUser() user: AuthenticatedUser,
@@ -70,5 +97,29 @@ export class ScreensController {
     @Ip() ip: string,
   ) {
     return this.screens.unlink(user, id, ip || null);
+  }
+
+  /** SPEC-31: diseño y/o contenido. */
+  @Put(':id/display')
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('screens')
+  display(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DisplayDto,
+    @Ip() ip: string,
+  ) {
+    return this.screens.displayOne(user, id, dto, ip || null);
+  }
+
+  /** Borra el televisor y corta sus aparatos. */
+  @Delete(':id')
+  @RequireSection('screens')
+  remove(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Ip() ip: string,
+  ) {
+    return this.screens.remove(user, id, ip || null);
   }
 }

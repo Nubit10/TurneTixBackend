@@ -8,6 +8,7 @@
  * cambió, nunca su valor ni su hash. Funciones puras.
  */
 import { User } from '../../auth/entities/user.entity';
+import { AuthSource } from '../../auth/interfaces/auth-source';
 import { changedFields } from '../../security/helpers/changed-fields';
 import {
   EVENTS,
@@ -16,8 +17,20 @@ import {
 
 type Account = Pick<
   User,
-  'id' | 'fullName' | 'username' | 'role' | 'area' | 'isActive' | 'sections'
->;
+  | 'id'
+  | 'fullName'
+  | 'username'
+  | 'role'
+  | 'area'
+  | 'isActive'
+  | 'sections'
+  | 'roomId'
+> &
+  // SPEC-33: sin valor = LOCAL.
+  Partial<Pick<User, 'authSource' | 'externalUsername'>> & {
+    /** SPEC-41: los consultorios a los que envía. */
+    referralOfficeIds?: string[];
+  };
 
 export function auditableSnapshot(account: Account) {
   return {
@@ -28,6 +41,13 @@ export function auditableSnapshot(account: Account) {
     isActive: account.isActive,
     // null = "las de su rol"; se escribe tal cual.
     sections: account.sections ?? null,
+    // SPEC-36: la sala donde opera.
+    roomId: account.roomId ?? null,
+    // SPEC-33: dónde valida la contraseña.
+    authSource: account.authSource ?? AuthSource.LOCAL,
+    externalUsername: account.externalUsername ?? null,
+    // SPEC-41: a qué consultorios puede enviar personas.
+    referralOfficeIds: [...(account.referralOfficeIds ?? [])].sort(),
   };
 }
 

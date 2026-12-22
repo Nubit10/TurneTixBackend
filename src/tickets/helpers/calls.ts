@@ -10,6 +10,7 @@
  * el servidor lo hizo; el médico vuelve a pulsar. Si el turno ya está como se
  * pide, es éxito.
  */
+import { patientRef, patientRefStart } from './ticket-order';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { TicketStatus } from '../interfaces/ticket-status';
 import { missedAppointment, QueueSpot } from './queue';
@@ -39,7 +40,8 @@ export type CloseOutcome = Outcome | 'correct';
 export type RecallOrigin = 'ABSENT' | 'AUTO_CLOSED' | 'ATTENDED_MANUAL';
 
 interface TicketState {
-  code: string;
+  /** Para nombrar a la persona en los mensajes. */
+  patientName?: string | null;
   status: TicketStatus;
   date: string;
   autoClosed: boolean;
@@ -87,7 +89,7 @@ export function requireToday(ticket: Pick<TicketState, 'date'>, today: string) {
 function requireCalled(ticket: TicketState) {
   if (ticket.status === TicketStatus.WAITING)
     throw new BadRequestException(
-      `El turno ${ticket.code} todavía no ha sido llamado.`,
+      `Todavía no has llamado a ${patientRef(ticket)}.`,
     );
 }
 
@@ -106,7 +108,7 @@ export function decideClose(
   if (isAutoClosed(ticket)) return 'correct';
   if (ticket.status === wanted) return 'already';
   throw new ConflictException(
-    `El turno ${ticket.code} ya se cerró como ${howClosed(ticket)}; no se puede marcar como ${CLOSE_NAME[wanted]}.`,
+    `La atención de ${patientRef(ticket)} ya se cerró como ${howClosed(ticket)}; no se puede marcar como ${CLOSE_NAME[wanted]}.`,
   );
 }
 
@@ -123,7 +125,7 @@ export function decideRepeat(
   requireCalled(ticket);
   if (!isOpen(ticket))
     throw new ConflictException(
-      `El turno ${ticket.code} ya se cerró; no se puede volver a llamar.`,
+      `La atención de ${patientRef(ticket)} ya se cerró; no se puede volver a llamar.`,
     );
   return seen !== undefined && ticket.timesCalled !== seen
     ? 'already'
@@ -190,11 +192,11 @@ export function decideRecall(
   if (isOpen(ticket)) return 'already';
   if (recallOriginOf(ticket) === null)
     throw new BadRequestException(
-      `El paciente del turno ${ticket.code} ${RECALL_REJECTION[ticket.status] ?? 'no se puede volver a llamar.'}`,
+      `${patientRefStart(ticket)} ${RECALL_REJECTION[ticket.status] ?? 'no se puede volver a llamar.'}`,
     );
   if (!withinWindow(window))
     throw new BadRequestException(
-      `El plazo para volver a llamar terminó a las ${window.closing}: el paciente del turno ${ticket.code} queda cerrado.`,
+      `El plazo para volver a llamar terminó a las ${window.closing}: la atención de ${patientRef(ticket)} queda cerrada.`,
     );
   return 'apply';
 }
@@ -209,7 +211,7 @@ export function decideCloseConfirmation(
   if (isAutoClosed(ticket)) return 'correct';
   if (ticket.status === wanted) return 'already';
   throw new ConflictException(
-    `El paciente del turno ${ticket.code} ya no está pendiente de confirmar. Actualiza tu pantalla.`,
+    `${patientRefStart(ticket)} ya no está pendiente de confirmar. Actualiza tu pantalla.`,
   );
 }
 
@@ -284,7 +286,6 @@ export function skipped(
 /** Lo que la pantalla necesita para preguntar "¿Seguro?". */
 export interface CallConfirmation {
   ticketId: string;
-  code: string;
   patientName: string | null;
   appointmentTime: string;
   beforeTime: boolean;
@@ -325,7 +326,6 @@ export function callConfirmation(input: {
   if (!beforeTime && onTimeAhead === 0) return null;
   return {
     ticketId: ticket.id,
-    code: ticket.code,
     patientName: ticket.patientName,
     appointmentTime: input.appointmentTime,
     beforeTime,

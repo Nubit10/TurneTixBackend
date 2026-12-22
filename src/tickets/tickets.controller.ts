@@ -41,7 +41,7 @@ export class TicketsController {
 
   /** El comprobante para dictarle al paciente (también tras recargar). */
   @Get(':id/receipt')
-  @RequireSection('arrivals', 'appointments', 'agenda')
+  @RequireSection('arrivals', 'appointments', 'agenda', 'walk-in')
   receipt(
     @GetUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,

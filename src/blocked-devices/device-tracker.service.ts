@@ -89,6 +89,11 @@ export class DeviceTrackerService {
     if (businessId) this.trusted.note(businessId, ip, Date.now());
   }
 
+  /** SPEC-37: el negocio de la red de donde vino un intento, si es uno solo. */
+  businessOfIp(ip: string | null): string | null {
+    return this.trusted.onlyBusinessOf(ip, Date.now());
+  }
+
   /**
    * Cuenta un PIN equivocado. Sin negocio o sin equipo no hay qué mostrar
    * (regla 2 y 3): solo el freno y el log.

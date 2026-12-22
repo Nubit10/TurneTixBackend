@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { whyOfficeOutOfUse } from '../appointments/helpers/attends';
@@ -11,17 +11,14 @@ import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { Professional } from '../professionals/entities/professional.entity';
 import { Shift } from '../professionals/interfaces/shift';
-import {
-  Service,
-  SERVICE_PREFIX_UNIQUE,
-} from '../services/entities/service.entity';
+import { Service } from '../services/entities/service.entity';
 import { QueueMode } from '../services/interfaces/queue-mode';
 import { TicketsService } from '../tickets/tickets.service';
 import { FixedOfficeKept, ReportAndManual } from './helpers/import-result';
 import {
   decideService,
   freeName,
-  freePrefixes,
+  manualOfficeNamed,
   ManualProfessional,
   matchOnLoad,
 } from './helpers/report-catalog';
@@ -44,9 +41,6 @@ export interface ImportCatalog {
   fixedOfficeKept: FixedOfficeKept[];
   notMoved: string[];
 }
-
-const NO_PREFIXES =
-  'No quedan prefijos de turno libres. Revisa los servicios en la administración.';
 
 /** Mismo servicio y mismo número = la misma puerta (`claveDeConsultorioFisico`). */
 function physicalKey(office: {
@@ -124,7 +118,6 @@ export class ImportCatalogService {
       select: {
         id: true,
         name: true,
-        prefix: true,
         isActive: true,
         externalKey: true,
       },
@@ -134,10 +127,14 @@ export class ImportCatalogService {
     if (decision.action === 'create') {
       const taken = new Set(existing.map((s) => normalizedName(s.name)));
       const name = freeName(service.name, (n) => taken.has(normalizedName(n)));
-      const created = await this.createService(
-        businessId,
-        { ...service, name },
-        existing.map((s) => s.prefix),
+      const created = await this.serviceRepository.save(
+        this.serviceRepository.create({
+          businessId,
+          name,
+          externalKey: service.key,
+          queueMode: QueueMode.BY_PROFESSIONAL,
+          isActive: true,
+        }),
       );
       return { id: created.id, createdAs: name };
     }
@@ -148,31 +145,6 @@ export class ImportCatalogService {
         { externalKey: service.key },
       );
     return { id: decision.id, createdAs: null };
-  }
-
-  /** La letra la adjudica el índice único: si la rechaza, la siguiente. */
-  private async createService(
-    businessId: string,
-    service: DerivedService,
-    takenPrefixes: string[],
-  ): Promise<Service> {
-    for (const prefix of freePrefixes(service.prefix, takenPrefixes)) {
-      try {
-        return await this.serviceRepository.save(
-          this.serviceRepository.create({
-            businessId,
-            name: service.name,
-            prefix,
-            externalKey: service.key,
-            queueMode: QueueMode.BY_PROFESSIONAL,
-            isActive: true,
-          }),
-        );
-      } catch (error) {
-        if (!isUniqueViolation(error, SERVICE_PREFIX_UNIQUE)) throw error;
-      }
-    }
-    throw new BadRequestException(NO_PREFIXES);
   }
 
   // --- Consultorios ---
@@ -211,8 +183,8 @@ export class ImportCatalogService {
   }
 
   /**
-   * Alias → clave → el mismo consultorio físico (y entonces la forma nueva
-   * queda como alias). El alias va primero: un repetido ya unificado sigue en
+   * Alias → clave → el creado a mano con el mismo nombre (SPEC-43) → el mismo
+   * consultorio físico (y entonces la forma nueva queda como alias). El alias va primero: un repetido ya unificado sigue en
    * la base con su clave, y sin esto sus citas volverían a la puerta apagada.
    */
   private async knownOffice(
@@ -231,7 +203,11 @@ export class ImportCatalogService {
       externalKey: key,
     });
     if (byKey) return byKey.id;
-    const same = await this.samePhysicalOffice(businessId, data);
+    const manual = await this.manualOffice(businessId, key);
+    // Uno desactivado no le gana a otro activo con el mismo número.
+    const same = manual?.isActive
+      ? manual.id
+      : ((await this.samePhysicalOffice(businessId, data)) ?? manual?.id);
     if (!same) return null;
     // Dos cargas a la vez pueden guardar la misma forma: la segunda no falla.
     const saved = await this.aliasRepository
@@ -245,6 +221,16 @@ export class ImportCatalogService {
       .execute();
     if ((saved.raw as unknown[]).length > 0) catalog.created.aliases.push(key);
     return same;
+  }
+
+  /** Aunque su servicio o su número no sean los del reporte: el nombre es único. */
+  private async manualOffice(businessId: string, key: string) {
+    const offices = await this.officeRepository.find({
+      where: { businessId, externalKey: IsNull() },
+      relations: { service: true },
+      order: { name: 'ASC' },
+    });
+    return manualOfficeNamed(key, offices);
   }
 
   /**

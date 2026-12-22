@@ -14,6 +14,7 @@ import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Business } from '../businesses/entities/business.entity';
 import { RealtimeService } from '../realtime/realtime.service';
+import { Screen } from '../screens/entities/screen.entity';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
 import { BusinessSettings } from '../settings/entities/business-settings.entity';
@@ -155,6 +156,7 @@ export class MediaService {
         createdBy: user.id,
       }),
     );
+    await this.notifyScreens(businessId);
     await this.record(user, ip, { galeria: 'subido', tipo: kind });
     return toPublicMedia(saved, '');
   }
@@ -180,12 +182,29 @@ export class MediaService {
       .execute();
     if (reset.affected)
       this.realtime.publish(businessId, { type: 'settings.changed' });
+    await this.notifyScreens(businessId);
     await this.cloudinary.destroy(media.publicId, media.kind);
     await this.record(user, ip, {
       galeria: 'borrado',
       tipo: media.kind,
       ...(reset.affected ? { fondo: 'de fábrica' } : {}),
     });
+  }
+
+  /**
+   * SPEC-31, regla 7: los televisores que muestran "todos" o esa pieza
+   * cambian; cada uno vuelve a pedir su foto.
+   */
+  private async notifyScreens(businessId: string) {
+    const screens = await this.mediaRepository.manager.find(Screen, {
+      where: { businessId },
+      select: { id: true },
+    });
+    if (screens.length)
+      this.realtime.publish(businessId, {
+        type: 'screen.changed',
+        screenIds: screens.map((s) => s.id),
+      });
   }
 
   /** 409 si la galería de ese tipo está llena (D3). */

@@ -186,7 +186,6 @@ export class HistoryService {
         serviceId: a.serviceId,
         officeId: ticket?.officeId ?? officeOf.get(a.professionalId) ?? null,
         status,
-        ticketCode: ticket?.code ?? null,
         arrivedAt: ticket?.arrivedAt ?? null,
         firstCalledAt: ticket?.firstCalledAt ?? null,
         recalls: (ticket && recalls.get(ticket.id)) ?? null,

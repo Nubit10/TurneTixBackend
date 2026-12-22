@@ -29,7 +29,7 @@ import {
   storedColumns,
 } from '../board/helpers/board-columns';
 import { Office } from '../offices/entities/office.entity';
-import { effectiveNumber } from '../offices/helpers/office-number';
+import { officeOnScreen } from '../offices/helpers/office-number';
 import { backgroundKindOf } from '../media/helpers/media';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Service } from '../services/entities/service.entity';
@@ -371,11 +371,13 @@ export class SettingsService {
         throw new BadRequestException(
           'Ese consultorio no existe. Recarga la página.',
         );
+      const shown = officeOnScreen(office);
       slot = {
         ...EXAMPLE_SLOT,
         officeId: office.id,
-        officeName: office.name,
-        officeNumber: effectiveNumber(office),
+        officeName: shown.name,
+        officeNumber: shown.number,
+        namedOnScreen: !!office.screenName,
         serviceId: office.serviceId ?? '',
         serviceName: office.service?.name ?? EXAMPLE_SLOT.serviceName,
       };
@@ -445,9 +447,9 @@ export class SettingsService {
       services: services.map((s) => ({ id: s.id, name: s.name })),
       offices: offices.map((o) => ({
         id: o.id,
-        name: o.name,
-        number: effectiveNumber(o),
+        ...officeOnScreen(o),
         serviceId: o.serviceId,
+        namedOnScreen: !!o.screenName,
       })),
     };
   }

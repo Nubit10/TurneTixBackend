@@ -12,7 +12,7 @@ import {
   comparableName,
   decideService,
   freeName,
-  freePrefixes,
+  manualOfficeNamed,
   matchOnLoad,
 } from './report-catalog';
 import {
@@ -116,9 +116,9 @@ describe('Fila del reporte (fila-reporte, fechas-del-reporte)', () => {
   });
 
   it('servicio: manda el consultorio; si no, el procedimiento; si nada, consulta externa', () => {
-    expect(
-      serviceOfAppointment('CONSULTA', 'CONS 01- ODONTOLOGIA').prefix,
-    ).toBe('O');
+    expect(serviceOfAppointment('CONSULTA', 'CONS 01- ODONTOLOGIA').key).toBe(
+      'ODONTOLOGIA',
+    );
     expect(serviceOfAppointment('ODONTOLOGÍA GENERAL', 'CONS 02').key).toBe(
       'ODONTOLOGIA',
     );
@@ -332,18 +332,16 @@ describe('Catálogo del reporte (servicio-del-reporte, medico-creado-a-mano)', (
   const outpatient = {
     key: 'CONSULTA EXTERNA',
     name: 'Consulta externa',
-    prefix: 'C',
   };
   const service = (over: object) => ({
     id: 'x',
     name: 'Otro',
-    prefix: 'Z',
     isActive: true,
     externalKey: null,
     ...over,
   });
 
-  it('manda la clave; si no, adopta al que se llama igual (activo y mismo prefijo primero); si no, crea', () => {
+  it('manda la clave; si no, adopta al que se llama igual (el activo primero); si no, crea', () => {
     expect(
       decideService(outpatient, [
         service({ id: 'k', externalKey: 'CONSULTA EXTERNA' }),
@@ -352,8 +350,7 @@ describe('Catálogo del reporte (servicio-del-reporte, medico-creado-a-mano)', (
     expect(
       decideService(outpatient, [
         service({ id: 'off', name: 'CONSULTA  EXTERNA', isActive: false }),
-        service({ id: 'other', name: 'Consulta Externa', prefix: 'K' }),
-        service({ id: 'best', name: 'consulta externa', prefix: 'C' }),
+        service({ id: 'best', name: 'consulta externa' }),
       ]),
     ).toEqual({ action: 'adopt', id: 'best' });
     expect(decideService(outpatient, [service({})])).toEqual({
@@ -361,9 +358,7 @@ describe('Catálogo del reporte (servicio-del-reporte, medico-creado-a-mano)', (
     });
   });
 
-  it('prefijo propuesto y luego el alfabeto; nombre libre con "(importado N)"', () => {
-    expect(freePrefixes('C', ['C', 'A'])[0]).toBe('B');
-    expect(freePrefixes('O', [])[0]).toBe('O');
+  it('nombre libre con "(importado N)"', () => {
     const taken = new Set(['x', 'x (importado)']);
     expect(freeName('X', (n) => taken.has(n.toLowerCase()))).toBe(
       'X (importado 2)',
@@ -513,5 +508,37 @@ describe('Purga (purga-datos)', () => {
       'La fecha límite no es válida.',
     );
     expect(limitProblem('2026-12-07', '2026-12-08')).toBeNull();
+  });
+});
+
+describe('Consultorio creado a mano (SPEC-43, regla 7)', () => {
+  const office = (over: object = {}) => ({
+    id: 'o1',
+    name: 'CONS 09 - Pediatría',
+    isActive: true,
+    externalKey: null as string | null,
+    service: null as { isAdmissions: boolean } | null,
+    ...over,
+  });
+  const key = keyOf('cons 09 -  PEDIATRIA');
+
+  it('se reconoce por el nombre, sin tildes, mayúsculas ni espacios de más', () => {
+    expect(manualOfficeNamed(key, [office()])?.id).toBe('o1');
+    expect(manualOfficeNamed(keyOf('CONS 09'), [office()])).toBeNull();
+  });
+
+  it('no cuenta el que vino del reporte ni una ventanilla de admisión', () => {
+    expect(
+      manualOfficeNamed(key, [office({ externalKey: 'CONS 05' })]),
+    ).toBeNull();
+    expect(
+      manualOfficeNamed(key, [office({ service: { isAdmissions: true } })]),
+    ).toBeNull();
+  });
+
+  it('el activo primero; si solo hay uno desactivado, ese', () => {
+    const off = office({ id: 'off', isActive: false });
+    expect(manualOfficeNamed(key, [off, office()])?.id).toBe('o1');
+    expect(manualOfficeNamed(key, [off])?.id).toBe('off');
   });
 });

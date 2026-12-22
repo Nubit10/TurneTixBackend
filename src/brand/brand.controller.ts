@@ -79,9 +79,9 @@ export class BrandController {
    * de vincular el TV y en la del PIN, sin sesión. No dice nada que no se vea
    * ya en la sala. Redirige a Cloudinary: la imagen no pasa por aquí.
    */
-  @Get('brand/logo/:code')
-  async publicLogo(@Param('code') code: string, @Res() res: Response) {
-    const url = await this.brandService.publicUrl(code);
+  @Get('brand/logo/:business')
+  async publicLogo(@Param('business') business: string, @Res() res: Response) {
+    const url = await this.brandService.publicUrl(business);
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.redirect(302, url);
   }

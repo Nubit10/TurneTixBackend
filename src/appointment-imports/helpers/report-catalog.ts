@@ -9,7 +9,6 @@ import { DerivedService, keyOf } from './report-row';
 export interface CatalogService {
   id: string;
   name: string;
-  prefix: string;
   isActive: boolean;
   externalKey: string | null;
 }
@@ -22,7 +21,7 @@ export type ServiceDecision =
 
 /**
  * Manda la clave. Sin ella, el primero que se llame igual (sin mayúsculas,
- * tildes ni espacios) se la queda: el activo y, luego, el del mismo prefijo.
+ * tildes ni espacios) se la queda, el activo antes.
  */
 export function decideService(
   service: DerivedService,
@@ -32,27 +31,30 @@ export function decideService(
   if (withKey) return { action: 'use', id: withKey.id };
   const [adoptable] = catalog
     .filter((s) => s.externalKey === null && keyOf(s.name) === service.key)
-    .sort((a, b) => preference(b, service) - preference(a, service));
+    .sort((a, b) => Number(b.isActive) - Number(a.isActive));
   return adoptable
     ? { action: 'adopt', id: adoptable.id }
     : { action: 'create' };
 }
 
-function preference(existing: CatalogService, service: DerivedService) {
-  return (
-    (existing.isActive ? 2 : 0) + (existing.prefix === service.prefix ? 1 : 0)
+/**
+ * El consultorio CREADO A MANO que se llama igual que en el reporte (SPEC-43,
+ * regla 7), sin mirar tildes, mayúsculas ni espacios de más. El que ya tiene
+ * clave vino de otra línea del reporte, y una ventanilla de admisión no es un
+ * consultorio: esos no cuentan. El activo primero.
+ */
+export function manualOfficeNamed<
+  T extends {
+    name: string;
+    isActive: boolean;
+    externalKey: string | null;
+    service?: { isAdmissions: boolean } | null;
+  },
+>(key: string, offices: readonly T[]): T | null {
+  const same = offices.filter(
+    (o) => !o.externalKey && !o.service?.isAdmissions && keyOf(o.name) === key,
   );
-}
-
-/** La letra que propone el reporte y luego el alfabeto, sin las ocupadas. */
-export function freePrefixes(
-  wanted: string,
-  taken: readonly string[],
-): string[] {
-  const used = new Set(taken);
-  return [...new Set([wanted, ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'])].filter(
-    (p) => !used.has(p),
-  );
+  return same.find((o) => o.isActive) ?? same[0] ?? null;
 }
 
 /** "X", "X (importado)", "X (importado 2)"… el primero que no choque. */

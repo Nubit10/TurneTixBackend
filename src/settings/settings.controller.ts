@@ -145,7 +145,7 @@ export class SettingsController {
 
   /** Los nombres renombrados del menú, para cualquier cuenta del negocio. */
   @Get('section-names')
-  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  @Auth(UserRole.ADMIN, UserRole.ADMISSIONS, UserRole.PORTER)
   sectionNames(@GetUser() user: AuthenticatedUser) {
     return this.settingsService.sectionNames(user);
   }
