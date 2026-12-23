@@ -101,6 +101,13 @@ interface Command {
   run: (ctx: IntegrationContext, data: unknown) => Promise<Outcome>;
 }
 
+/** SPEC-49: si el nombre cambia, los nombres sueltos de antes ya no valen. */
+const firstNameAfter = (
+  stored: Pick<Appointment, 'patientName'>,
+  patientName: string,
+): Partial<Pick<Appointment, 'patientFirstName'>> =>
+  stored.patientName === patientName ? {} : { patientFirstName: null };
+
 const CANCEL_MISSING = 'No vino en la agenda del sistema del negocio.';
 const MAX_RANGE_DAYS = 31;
 
@@ -698,6 +705,7 @@ export class CommandsService {
           {
             externalId: input.externalId,
             ...descriptive,
+            ...firstNameAfter(same, descriptive.patientName),
             ...(same.status === AppointmentStatus.CANCELLED
               ? {
                   status: AppointmentStatus.SCHEDULED,
@@ -761,7 +769,9 @@ export class CommandsService {
 
     const changes: Partial<Appointment> & Record<string, unknown> = {
       ...descriptive,
+      ...firstNameAfter(existing, descriptive.patientName),
       patientDocument: document,
+      patientKey: null,
     };
     if (moved) {
       Object.assign(changes, {

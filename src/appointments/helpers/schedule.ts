@@ -58,7 +58,8 @@ export interface ScheduleItem<T> {
   professionalId: string;
   time: string;
   patientName: string;
-  patientDocument: string;
+  /** Null si el archivo de citas no lo trae (SPEC-49). */
+  patientDocument: string | null;
   status: AppointmentStatus;
   value: T;
 }
@@ -134,7 +135,7 @@ export function patientMatch(
 ): boolean {
   if (searchText(item.patientName).includes(q)) return true;
   const digits = normalizeDocument(q);
-  return digits.length >= 3 && item.patientDocument.includes(digits);
+  return digits.length >= 3 && !!item.patientDocument?.includes(digits);
 }
 
 /** El servicio de la ficha o el del consultorio donde atiende ese día. */

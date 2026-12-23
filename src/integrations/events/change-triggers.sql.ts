@@ -23,8 +23,10 @@ BEGIN
   VALUES (
     NEW."businessId", 'appointments', TG_OP,
     CASE WHEN TG_OP = 'UPDATE'
-      THEN to_jsonb(OLD) - 'patientName' - 'patientDocument' - 'documentType' END,
+      THEN to_jsonb(OLD) - 'patientName' - 'patientDocument' - 'documentType'
+        - 'patientFirstName' - 'patientKey' END,
     to_jsonb(NEW) - 'patientName' - 'patientDocument' - 'documentType'
+      - 'patientFirstName' - 'patientKey'
   );
   RETURN NEW;
 END $$ LANGUAGE plpgsql;

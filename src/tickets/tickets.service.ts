@@ -143,6 +143,10 @@ export class TicketsService {
         appointmentAt: appointment.startsAt,
         patientName: appointment.patientName,
         ...fromAdmissions,
+        // SPEC-49: el de la cita sale del mismo nombre que se guarda arriba.
+        ...(appointment.patientFirstName
+          ? { patientFirstName: appointment.patientFirstName }
+          : {}),
       }),
     );
   }

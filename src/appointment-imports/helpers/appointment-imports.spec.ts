@@ -7,7 +7,7 @@ import {
 } from '../../professionals/helpers/usual-shift';
 import { importResult, writtenDay, writtenList } from './import-result';
 import { decideRow, matchRows, StoredAppointment } from './load-plan';
-import { limitProblem, retentionLimit } from './purge';
+import { limitProblem, purgeSummary, retentionLimit } from './purge';
 import {
   comparableName,
   decideService,
@@ -61,11 +61,21 @@ describe('Fila del reporte (fila-reporte, fechas-del-reporte)', () => {
     expect(normalizeDate(new Date(Date.UTC(2026, 11, 8)))).toBe('2026-12-08');
   });
 
-  it('hora H:MM, HH:MM u HH:MM:SS; nada más', () => {
+  it('hora H:MM, HH:MM, HH:MM:SS o de 12 horas; los signos se descartan', () => {
     expect(normalizeTime('7:00')).toBe('07:00');
     expect(normalizeTime('07:00:00')).toBe('07:00');
     expect(normalizeTime('24:00')).toBeNull();
-    expect(normalizeTime('7:00 a. m.')).toBeNull();
+    // SPEC-49: el `*` no significa nada y no rechaza la cita.
+    expect(normalizeTime('07:15*')).toBe('07:15');
+    expect(normalizeTime(' *8:40 ')).toBe('08:40');
+    expect(normalizeTime('7:00 a. m.')).toBe('07:00');
+    expect(normalizeTime('2:30 PM')).toBe('14:30');
+    expect(normalizeTime('12:00 am')).toBe('00:00');
+    expect(normalizeTime('12:10 p.m.')).toBe('12:10');
+    expect(normalizeTime('13:00 a.m.')).toBeNull();
+    expect(normalizeTime('07:15 X')).toBeNull();
+    expect(normalizeTime('mañana')).toBeNull();
+    expect(normalizeTime(0.3125)).toBe('07:30');
     expect(normalizeTime(new Date(Date.UTC(1899, 11, 30, 14, 15)))).toBe(
       '14:15',
     );
@@ -400,7 +410,35 @@ describe('Frase para el operador (resultado-de-carga)', () => {
     notMoved: [],
     joined: [],
     similar: [],
+    format: { name: 'Salud Plus', source: 'builtin' as const },
+    moved: 0,
+    toConfigure: [],
   };
+
+  it('SPEC-49: las que se movieron y los médicos sin consultorio', () => {
+    const r = importResult(
+      {
+        ...base,
+        created: 0,
+        updated: 0,
+        moved: 2,
+        format: { name: 'Sede norte', source: 'saved' },
+        toConfigure: [
+          { id: '1', name: 'ANA RUIZ' },
+          { id: '2', name: 'LUIS DIAZ' },
+        ],
+        joined: [{ report: 'DRA MARIA', manual: 'María' }],
+      },
+      '2026-12-08',
+    );
+    expect(r.tone).toBe('success');
+    expect(r.message).toContain('2 pacientes');
+    expect(r.notices[0]).toBe(
+      '2 citas cambiaron de hora o de día: se movieron, no se repitieron.',
+    );
+    expect(r.notices[1]).toContain('ANA RUIZ y LUIS DIAZ');
+    expect(r.notices[2]).toContain('llegó en el archivo');
+  });
 
   it('éxito, con problemas y nada', () => {
     expect(importResult(base, '2026-12-08')).toEqual({
@@ -508,6 +546,37 @@ describe('Purga (purga-datos)', () => {
       'La fecha límite no es válida.',
     );
     expect(limitProblem('2026-12-07', '2026-12-08')).toBeNull();
+  });
+
+  it('suma citas y turnos, y cada día una sola vez (SPEC-50)', () => {
+    const before = '2026-06-08';
+    const tickets = [
+      { date: '2026-06-02', count: 2 },
+      { date: '2026-06-05', count: 4 },
+    ];
+    expect(
+      purgeSummary(
+        before,
+        [
+          { date: '2026-06-01', count: 3 },
+          { date: '2026-06-02', count: 1 },
+        ],
+        tickets,
+      ),
+    ).toEqual({ before, days: 3, appointments: 4, tickets: 6 });
+    // Quien ya había purgado: solo quedan turnos, y sus días cuentan.
+    expect(purgeSummary(before, [], tickets)).toEqual({
+      before,
+      days: 2,
+      appointments: 0,
+      tickets: 6,
+    });
+    expect(purgeSummary(before, [], [])).toEqual({
+      before,
+      days: 0,
+      appointments: 0,
+      tickets: 0,
+    });
   });
 });
 

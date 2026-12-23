@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { whyOfficeOutOfUse } from '../appointments/helpers/attends';
 import { todayIn } from '../appointments/helpers/local-time';
 import { Business } from '../businesses/entities/business.entity';
@@ -22,12 +22,20 @@ import {
   ManualProfessional,
   matchOnLoad,
 } from './helpers/report-catalog';
-import { DerivedService, ReportRow } from './helpers/report-row';
+import {
+  DerivedService,
+  ReportRow,
+  SERVICE_OUTPATIENT,
+} from './helpers/report-row';
 
 /** Lo que el reporte trae, ya con su id del catálogo del negocio. */
 export interface ImportCatalog {
   /** Clave del reporte → id. */
   services: Map<string, string>;
+  /** Id del médico → el servicio de su ficha (SPEC-49, regla 11). */
+  serviceOfProfessional: Map<string, string>;
+  /** SPEC-49, regla 12: sin consultorio no pueden llamar. */
+  toConfigure: { id: string; name: string }[];
   offices: Map<string, string>;
   professionals: Map<string, string>;
   created: {
@@ -40,6 +48,17 @@ export interface ImportCatalog {
   similar: ReportAndManual[];
   fixedOfficeKept: FixedOfficeKept[];
   notMoved: string[];
+}
+
+/** El creado a mano puede estar escrito como en el archivo o con los nombres primero. */
+function matchEitherOrder(
+  doctor: { name: string; written: string },
+  manuals: readonly ManualProfessional[],
+) {
+  const match = matchOnLoad(doctor.name, manuals);
+  if (match?.type === 'equal' || doctor.written === doctor.name) return match;
+  const asWritten = matchOnLoad(doctor.written, manuals);
+  return asWritten?.type === 'equal' ? asWritten : (match ?? asWritten);
 }
 
 /** Mismo servicio y mismo número = la misma puerta (`claveDeConsultorioFisico`). */
@@ -73,9 +92,19 @@ export class ImportCatalogService {
     private readonly tickets: TicketsService,
   ) {}
 
-  async ensure(businessId: string, rows: ReportRow[]): Promise<ImportCatalog> {
+  /**
+   * `ownCatalog`: el archivo trae servicio y consultorio (Salud Plus). Los
+   * demás formatos no los usan: manda la ficha del médico (SPEC-49, regla 9).
+   */
+  async ensure(
+    businessId: string,
+    rows: ReportRow[],
+    ownCatalog = true,
+  ): Promise<ImportCatalog> {
     const catalog: ImportCatalog = {
       services: new Map(),
+      serviceOfProfessional: new Map(),
+      toConfigure: [],
       offices: new Map(),
       professionals: new Map(),
       created: { services: [], offices: [], professionals: [], aliases: [] },
@@ -84,10 +113,55 @@ export class ImportCatalogService {
       fixedOfficeKept: [],
       notMoved: [],
     };
-    await this.ensureServices(businessId, rows, catalog);
-    await this.ensureOffices(businessId, rows, catalog);
+    if (ownCatalog) {
+      await this.ensureServices(businessId, rows, catalog);
+      await this.ensureOffices(businessId, rows, catalog);
+    }
     await this.ensureProfessionals(businessId, rows, catalog);
+    if (!ownCatalog) await this.readRecords(businessId, catalog);
     return catalog;
+  }
+
+  /** El servicio de cada médico del archivo y a quién le falta consultorio. */
+  private async readRecords(businessId: string, catalog: ImportCatalog) {
+    const doctors = await this.professionalRepository.find({
+      where: { businessId, id: In([...catalog.professionals.values()]) },
+      select: {
+        id: true,
+        name: true,
+        serviceId: true,
+        officeId: true,
+        isActive: true,
+      },
+      order: { name: 'ASC' },
+    });
+    for (const d of doctors) {
+      catalog.serviceOfProfessional.set(d.id, d.serviceId);
+      if (d.isActive && !d.officeId)
+        catalog.toConfigure.push({ id: d.id, name: d.name });
+    }
+  }
+
+  /**
+   * SPEC-49, regla 10: con qué servicio nace un médico cuyo archivo no lo
+   * dice. El único por profesional que haya activo; si no, consulta externa.
+   */
+  private async startingService(
+    businessId: string,
+    catalog: ImportCatalog,
+  ): Promise<string> {
+    const active = await this.serviceRepository.find({
+      where: {
+        businessId,
+        isActive: true,
+        queueMode: QueueMode.BY_PROFESSIONAL,
+      },
+      select: { id: true },
+      take: 2,
+    });
+    if (active.length === 1) return active[0].id;
+    await this.ensureService(businessId, SERVICE_OUTPATIENT, catalog);
+    return catalog.services.get(SERVICE_OUTPATIENT.key)!;
   }
 
   // --- Servicios ---
@@ -97,19 +171,28 @@ export class ImportCatalogService {
     rows: ReportRow[],
     catalog: ImportCatalog,
   ) {
-    const ofFile = new Map(rows.map((r) => [r.service.key, r.service]));
-    for (const [key, service] of ofFile) {
-      let resolved: { id: string; createdAs: string | null };
-      try {
-        resolved = await this.resolveService(businessId, service);
-      } catch (error) {
-        // Otra carga se adelantó: la segunda vuelta encuentra lo que dejó hecho.
-        if (!isUniqueViolation(error)) throw error;
-        resolved = await this.resolveService(businessId, service);
-      }
-      catalog.services.set(key, resolved.id);
-      if (resolved.createdAs) catalog.created.services.push(resolved.createdAs);
+    const ofFile = new Map(
+      rows.flatMap((r) => (r.service ? [[r.service.key, r.service]] : [])),
+    );
+    for (const service of ofFile.values())
+      await this.ensureService(businessId, service, catalog);
+  }
+
+  private async ensureService(
+    businessId: string,
+    service: DerivedService,
+    catalog: ImportCatalog,
+  ) {
+    let resolved: { id: string; createdAs: string | null };
+    try {
+      resolved = await this.resolveService(businessId, service);
+    } catch (error) {
+      // Otra carga se adelantó: la segunda vuelta encuentra lo que dejó hecho.
+      if (!isUniqueViolation(error)) throw error;
+      resolved = await this.resolveService(businessId, service);
     }
+    catalog.services.set(service.key, resolved.id);
+    if (resolved.createdAs) catalog.created.services.push(resolved.createdAs);
   }
 
   private async resolveService(businessId: string, service: DerivedService) {
@@ -157,7 +240,7 @@ export class ImportCatalogService {
     // Con el servicio de la PRIMERA cita que lo nombra.
     const ofFile = new Map<string, { name: string; serviceId: string }>();
     for (const row of rows) {
-      if (!row.office || ofFile.has(row.office.key)) continue;
+      if (!row.office || !row.service || ofFile.has(row.office.key)) continue;
       ofFile.set(row.office.key, {
         name: row.office.name,
         serviceId: catalog.services.get(row.service.key)!,
@@ -292,13 +375,19 @@ export class ImportCatalogService {
   ) {
     const ofFile = new Map<
       string,
-      { name: string; serviceId: string; officeId: string | null }
+      {
+        name: string;
+        written: string;
+        serviceId: string | null;
+        officeId: string | null;
+      }
     >();
     for (const row of rows) {
       if (ofFile.has(row.professional.key)) continue;
       ofFile.set(row.professional.key, {
         name: row.professional.name,
-        serviceId: catalog.services.get(row.service.key)!,
+        written: row.professional.written,
+        serviceId: row.service ? catalog.services.get(row.service.key)! : null,
         officeId: row.office
           ? (catalog.offices.get(row.office.key) ?? null)
           : null,
@@ -317,7 +406,7 @@ export class ImportCatalogService {
           where: { businessId, externalKey: IsNull() },
           select: { id: true, name: true, isActive: true },
         });
-        const match = matchOnLoad(data.name, manuals);
+        const match = matchEitherOrder(data, manuals);
         if (match?.type === 'equal') {
           const manual = match.professional;
           existing = await this.joinManual(businessId, manual.id, key);
@@ -346,7 +435,11 @@ export class ImportCatalogService {
         );
         continue;
       }
-      const created = await this.createProfessional(businessId, key, data);
+      const created = await this.createProfessional(businessId, key, {
+        ...data,
+        serviceId:
+          data.serviceId ?? (await this.startingService(businessId, catalog)),
+      });
       catalog.professionals.set(key, created.professional.id);
       if (created.isNew) catalog.created.professionals.push(data.name);
     }

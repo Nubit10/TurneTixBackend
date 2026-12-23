@@ -58,7 +58,16 @@ y `externalUsername`, 503 en el login si el otro sistema no responde,
 siempre un admin local; prompt `docs/prompts/SPEC-33-frontend.md`. Falta
 probarlo contra el login real de Salud Plus. **El túnel ya no es requisito para probar** (el dueño, 2026-12-22): los dos repos están
 en este equipo; solo sirve cuando el compañero del frontend prueba desde su PC. **No hay specs aprobadas
-pendientes**; **SPEC-45** (nombre del negocio en el televisor y «Turnos en curso»
+pendientes**. **SPEC-49** (formatos de carga por negocio: el Excel de Kubapp entra solo y sin
+documento; los demás los configura el administrador una vez, con vista previa; citas que
+cambiaron de hora se mueven; buscar por nombre) **verificada**: `helpers/report-format.ts` e
+`import-formats.service.ts` en `src/appointment-imports`, `POST /appointments/import/preview`,
+`/appointment-import-formats`, `{ name }` en `POST /appointments/search`,
+`appointments.patientDocument` puede ser `null`; fuera de dev, antes de desplegar,
+`scripts/sql/spec49-formatos-de-carga.sql`; prompt `docs/prompts/SPEC-49-frontend.md`. **Falta**
+conectar el frontend (lo hace el compañero). **SPEC-50** (la purga borra también el nombre en
+los turnos, vengan o no de una cita) **verificada**: `purge()` y `countToPurge()` en
+`src/appointment-imports`; sin columnas nuevas ni cambios en el frontend. **SPEC-45** (nombre del negocio en el televisor y «Turnos en curso»
 sin el permiso de Reportes) **verificada**: `name` en `/brand`, `/screens/brand` y
 `brand.changed` (también al renombrar el negocio), `GET /tickets/today`; prompt `docs/prompts/SPEC-45-frontend.md`. **SPEC-46** (flujos que se
 contradicen: no se desactiva nada con pacientes en la sala, las ventanillas solo se
@@ -83,7 +92,8 @@ voz) en lugar del número; `officeOnScreen()` para el paciente,
 `docs/prompts/SPEC-43-frontend.md`; fuera de dev, antes de desplegar,
 `scripts/sql/spec43-nombre-en-pantalla.sql`. v2: la carga reconoce también por
 su nombre un consultorio creado a mano (`manualOfficeNamed`). El **frontend está en
-`D:\MVPs\DigiTurno\TurneTiFrontend`** y ya funciona contra la fase 2 (probado en local, no por el túnel). **SPEC-42** (sin códigos, números de turno ni prefijos: siempre el
+`D:\MVPs\DigiTurno\TurneTiFrontend`** (desde el 2026-12-22 lo trabaja **el compañero
+en su PC**: aquí no se modifica salvo que el dueño lo pida; se entregan prompts) y ya funciona contra la fase 2 (probado en local, no por el túnel). **SPEC-42** (sin códigos, números de turno ni prefijos: siempre el
 nombre) **en curso**: **fases 1 y 2 verificadas**, y la base local y el
 3010 ya en la fase 2 (2026-12-22). Fuera de dev, en orden: contar con
 `scripts/sql/spec42-usos-viejos.sql`, parar la API, `pg_dump`,
@@ -118,7 +128,8 @@ credenciales reales (el dueño las pone en el formulario). OpenAPI de Salud Plus
 `nextNumber` en el TV y `ticket.called`, ventanilla con `firstName`/`lastName`
 obligatorios, pieza de voz `number`; prompt `docs/prompts/SPEC-39-frontend.md`.
 Fuera de dev, correr `scripts/sql/spec39-numeros.sql` al desplegar.
-La API del 3010 corre con el código hasta SPEC-48 (arrancada el 2026-12-22 con `node dist/main`, sin túnel).
+La API del 3010 corre con el código hasta SPEC-51 (arrancada el 2026-12-22 con `node dist/main`, con el túnel de ngrok). Lo de
+antes, en `D:\MVPs\DigiTurno\respaldos`: `antes-de-spec49-y-50-2026-12-22.dump` y `dist-spec48-2026-12-22/`.
 SPEC-34 (conector que entra al sistema del negocio y trae la agenda)
 **verificada** (D2 solo agenda, D3 uno por negocio): `src/integrations/connector`,
 `/integration-connector` (GET/PUT/DELETE, `test`, `sync`), ciclo cada minuto,
@@ -142,7 +153,17 @@ hasta `LEGACY_ACCESS_UNTIL` (vacío = 2026-12-28): PIN viejo con código y
 En la base local, `prueba` ya tiene PIN `v2`; `hospital-chinu` sigue con `v1`.
 Para la VPS: instalar Piper y el modelo `v1.0.0` con `docs/VOZ-VPS.md`. El
 barrido de fin de jornada (SPEC-16) está apagado en dev: `END_OF_DAY_SWEEP=1`.
-El dueño entrega al frontend los prompts de SPEC-43 (nombre del consultorio en
+**Televisores** (2026-12-23): guía en `docs/TELEVISORES.md`. **Primera opción del dueño: un TV
+Box con Google TV y el APK**; segunda, la **cartelera liviana** en el navegador del televisor
+(**SPEC-51, verificada**: `src/tv-lite`, `GET /api/tv`, ES5; ya abre en `DOMINIO/api/tv`);
+tercera, `scripts/televisor/pantalla-fija.cmd` (Chrome fijo en un PC). El dominio definitivo
+será `turnetix.com`; mientras, puede ser otro: no se escribe en el código. **Falta** que el
+compañero aplique `docs/prompts/SPEC-51-frontend.md` (para que `DOMINIO/tv` dé la liviana a
+los televisores) y `docs/prompts/TELEVISOR-frontend.md` con su parche del APK
+(`docs/prompts/televisor/`), compilar el APK con el dominio real y probar en televisores de verdad.
+El dueño entrega al frontend los prompts de SPEC-51 (cartelera liviana en `/tv`,
+`docs/prompts/SPEC-51-frontend.md`), SPEC-49 (formatos de carga y citas sin
+documento, `docs/prompts/SPEC-49-frontend.md`), SPEC-43 (nombre del consultorio en
 la pantalla, `docs/prompts/SPEC-43-frontend.md`), SPEC-42 (fase 2: se quitan los
 códigos, `docs/prompts/SPEC-42-fase-2-frontend.md`), SPEC-41 (ventanillas y envío al
 consultorio, `docs/prompts/SPEC-41-frontend.md`), SPEC-39
@@ -241,8 +262,29 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-46](docs/specs/SPEC-46-flujos-que-se-contradicen.md) | Flujos que se contradicen | verificada | 57/57 en vivo + 451 unitarias. Con pacientes hoy no se desactiva consultorio, servicio ni médico (`src/tickets/helpers/out-of-use.ts`); ventanillas solo por `/desks`; última ventanilla y admisionista atendiendo, 409; un TV no acepta ventanillas en `officeIds`. Sin columnas nuevas. Prompt: `docs/prompts/SPEC-46-frontend.md` |
 | [SPEC-47](docs/specs/SPEC-47-del-portero-al-consultorio.md) | Del portero al consultorio | verificada | 52/52 en vivo (SSE real) + 453 unitarias. Admisiones por portero (`admissionRoomIds`, vacía = todas) y elección obligatoria con varias (400; reemplaza el envío solo a la menos llena de SPEC-41); ventanilla desde la cuenta (`deskId`, `null` = la elige al entrar); `openBy`. D1 una fila por admisión: llama la primera que se libere. Tabla `user_admission_rooms`. Prompt: `docs/prompts/SPEC-47-frontend.md` |
 | [SPEC-48](docs/specs/SPEC-48-llegada-de-la-cita-desde-admisiones.md) | La llegada de una cita se registra también desde Admisiones | verificada | 27/27 en vivo + 454 unitarias. `withAppointment` en `refer` y `direct` (409 `has_appointment` pregunta en vez de mandar a Citas); cambiar de destino devuelve la cita a programada; `bookable` en `target-professionals`; `professionalName`, `serviceName` y `office` en `POST /appointments/search`. Una sola palabra por cosa en los mensajes. Sin columnas nuevas. Prompt: `docs/prompts/SPEC-48-frontend.md` |
+| [SPEC-49](docs/specs/SPEC-49-formatos-de-carga-por-negocio.md) | Formatos de carga por negocio (Kubapp y los que vengan) | verificada | v2, 121/121 en vivo (archivo real: 168 citas, 0 rechazos) + 474 unitarias. Kubapp de fábrica y formatos guardados por negocio (409 `unknown-format` + vista previa). Fuera de Salud Plus se ignoran especialidad y consultorio: manda la ficha del médico, y cambiarle el servicio pasa sus citas. D1 citas sin documento (`patientKey`, buscar por nombre), D2 mover la que cambió de hora. El `*` de la hora se descarta. Prompt: `docs/prompts/SPEC-49-frontend.md` |
+| [SPEC-50](docs/specs/SPEC-50-la-purga-alcanza-los-turnos.md) | La purga borra también el nombre en los turnos | verificada | 29/29 en vivo + 475 unitarias. Completa SPEC-10 (regla 28), como el monolito: todos los turnos anteriores a la fecha (cita, ventanilla, Admisiones, enviados), también los de citas ya purgadas; `tickets` cuenta de verdad y `days` suma los días que solo tienen turnos. Todo o nada, sin eventos. Sin columnas nuevas ni cambios en el frontend |
+| [SPEC-51](docs/specs/SPEC-51-cartelera-liviana.md) | Cartelera liviana: la pantalla de turnos en el navegador de cualquier televisor | verificada | En vivo con el motor de Internet Explorer 11, un Chrome sin funciones modernas y detrás del frontend + 493 unitarias. `src/tv-lite`: `GET /api/tv`, `app.js` y `app.css` (ES5, direcciones relativas); mismo código, mismas rutas del televisor; «Pulse OK» activa el sonido; sin canal, la foto cada 4 s. `utcOffset` en la foto de la cartelera. Falta un televisor real. Prompt: `docs/prompts/SPEC-51-frontend.md` |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-23** — Cartelera liviana para el navegador de cualquier televisor (pedido del dueño
+  por escrito; segunda opción, la primera es un TV Box con Google TV y el APK): SPEC-51
+  implementada y verificada en una copia de la base (ya borrada), 493 unitarias. El 3010 ya la
+  tiene. Prompt para el frontend entregado. Falta un televisor real. En GitHub.
+
+- **2026-12-23** — Revisión del APK del televisor y forma fija sin APK (pedido del dueño).
+  El APK actual no se abría solo al encender (Android 10+), quedaba en negro recién
+  instalado con la fecha mal y nunca avisaba de versiones nuevas: corregido en una copia y
+  probado en un televisor virtual (Android 14) contra una copia de la base (ya borradas).
+  Sin tocar el frontend ni el código del backend. Falta un televisor real. En GitHub.
+
+- **2026-12-22** — Cliente nuevo con el sistema Kubapp: su Excel de citas no cargaba.
+  SPEC-49 aprobada (D1 y D2), implementada y verificada: 121/121 en vivo + 474 unitarias.
+  SPEC-50 (purga de los turnos), aprobada y verificada: 29/29 + 475. Las dos, probadas en
+  copias de la base (ya borradas); el 3010 y la base local ya las tienen. Desde hoy el
+  frontend lo modifica solo el compañero (el dueño): se le entrega el prompt de SPEC-49.
+  En GitHub.
 
 - **2026-12-22** — Prueba de usabilidad de cada flujo por rol (pedido del dueño por
   escrito): SPEC-48 implementada y verificada, 27/27 en vivo en una copia de la base (ya
@@ -255,30 +297,6 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
   vivo en una copia de la base (ya borrada) + 453 unitarias, y hecho en el navegador;
   frontend en su SPEC-53. El 3010 y la base local ya la tienen. Falta que el dueño lo
   pruebe con un televisor real. En GitHub.
-
-- **2026-12-22** — Auditoría de flujos repetidos y contradictorios (pedido del dueño por
-  escrito): SPEC-46 implementada y verificada, 57/57 en vivo en una copia de la base (ya
-  borrada) + 451 unitarias; frontend en su SPEC-52 (1336 pruebas y navegador). El 3010 ya
-  la tiene. Borradas del frontend, con el sí del dueño, las pantallas viejas sin menú
-  (`/operador`, los dos `historico`). En GitHub.
-
-- **2026-12-22** — SPEC-45 aprobada por el dueño, implementada y verificada: 32/32 en
-  vivo en una copia de la base (ya borrada) + 447 unitarias; frontend conectado (su
-  SPEC-51, 1333 pruebas). Descartadas unificar consultorios y red del hospital: su
-  código salió del frontend. El túnel ya no es requisito para probar. El 3010
-  y la base local, pasados a la versión nueva con copia en `respaldos/`: mismos
-  registros en las 34 tablas y 58 lecturas por el frontend. Falta que el dueño pruebe
-  escribiendo (ventanillas, llamados). En GitHub.
-
-- **2026-12-22** — Frontend comparado otra vez con este backend (aquí no cambió
-  código): rutas, campos, eventos y secciones, y una jornada completa por el
-  frontend compilado contra la fase 2 + SPEC-44 en el 3011, con una copia de la
-  base (ya borrada). Corregido en el frontend: la lista de usuarios se cortaba en
-  50 (`GET /users` pagina, `limit` de fábrica 50), `.env.example` y el puerto 3010
-  de fábrica. SPEC-45 escrita en borrador; el
-  dueño descartó unificar consultorios y red del hospital (código borrado del
-  frontend). El 3010 y la base local siguen en la
-  fase 1. En GitHub.
 
 ---
 

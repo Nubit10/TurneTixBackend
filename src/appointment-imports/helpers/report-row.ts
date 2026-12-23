@@ -1,13 +1,20 @@
 /**
- * Una fila del "Reporte de citas asignadas" de Salud Plus
- * (`lib/citas/reporte-hospital.ts` del monolito). Puro: de los campos crudos a
- * una cita, o al motivo por el que no sirve.
+ * Una fila del archivo de citas: el "Reporte de citas asignadas" de Salud Plus
+ * (`lib/citas/reporte-hospital.ts` del monolito) o el de otro sistema
+ * (SPEC-49). Puro: de los campos crudos a una cita, o al motivo por el que no
+ * sirve.
  *
  * Del reporte solo entra lo que hace falta para el turno: documento, nombre,
  * hora, profesional, consultorio y procedimiento. Edad, teléfono, EPS… no.
  */
 import { instantOf, isValidDate } from '../../appointments/helpers/local-time';
 import { normalizeDocument } from '../../appointments/helpers/patient-document';
+import {
+  DateOrder,
+  FormatRules,
+  FormatUsed,
+} from '../interfaces/import-format';
+import { nameFromParts, orderedName } from './person-name';
 
 /** Algo del catálogo como lo trae el reporte: `key` empareja, `name` se ve. */
 export interface Reference {
@@ -17,6 +24,11 @@ export interface Reference {
 
 export type DerivedService = Reference;
 
+/** El médico: `written`, tal como viene; `name`, con los nombres primero. */
+export interface ProfessionalReference extends Reference {
+  written: string;
+}
+
 export interface ReportRow {
   /** Fila del archivo, para señalarla en el resumen. */
   row: number;
@@ -24,14 +36,18 @@ export interface ReportRow {
   date: string;
   startsAt: Date;
   documentType: string | null;
-  patientDocument: string;
+  /** Null si el archivo del negocio no lo trae (SPEC-49). */
+  patientDocument: string | null;
   patientName: string;
+  /** Solo los nombres, si el formato permite saberlos. */
+  patientFirstName: string | null;
   cups: string | null;
   procedure: string | null;
-  professional: Reference;
-  /** Hay filas sin consultorio. */
+  professional: ProfessionalReference;
+  /** Hay filas sin consultorio, y formatos que no lo usan. */
   office: Reference | null;
-  service: DerivedService;
+  /** Null: el de la ficha del médico (SPEC-49, regla 11). */
+  service: DerivedService | null;
 }
 
 export interface RowError {
@@ -48,6 +64,16 @@ export interface ReportRead {
   errors: RowError[];
   /** Días distintos del archivo, ordenados. */
   dates: string[];
+  /** Con qué formato se leyó (SPEC-49); sin él, el archivo no se pudo leer. */
+  format?: FormatUsed;
+  /** El encabezado no es de ningún formato conocido: hay que preguntar. */
+  unknown?: UnknownFormat;
+}
+
+/** Lo que se le muestra al administrador para que diga qué es cada columna. */
+export interface UnknownFormat {
+  columns: { header: string; samples: string[] }[];
+  suggested: FormatRules & { columns: Partial<Record<string, string>> };
 }
 
 /** Lo que se guarda de un rechazo: fila y motivo, nada del paciente. */
@@ -129,19 +155,85 @@ export function normalizeDate(value: unknown): string | null {
   return shaped && isValidDate(shaped) ? shaped : null;
 }
 
-/** "07:00", "7:00" o "07:00:00" a "HH:MM". Una celda de hora de Excel, en UTC. */
+const SIGNS = '[^\\p{L}\\p{N}]*';
+const WRITTEN_TIME = new RegExp(
+  `^${SIGNS}(\\d{1,2}):(\\d{2})(?::\\d{2}(?:\\.\\d+)?)?\\s*(?:([ap])\\.?\\s*m\\.?)?${SIGNS}$`,
+  'iu',
+);
+
+const clock = (hours: number, minutes: number) =>
+  `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+
+/**
+ * "07:00", "7:00", "07:00:00" o "2:30 p. m." a "HH:MM". Una celda de hora de
+ * Excel, en UTC (o su fracción del día). Los signos que sobran ("07:15*") no
+ * significan nada y se descartan (el dueño, 2026-12-22).
+ */
 export function normalizeTime(value: unknown): string | null {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const h = String(value.getUTCHours()).padStart(2, '0');
-    const m = String(value.getUTCMinutes()).padStart(2, '0');
-    return `${h}:${m}`;
+  if (value instanceof Date && !Number.isNaN(value.getTime()))
+    return clock(value.getUTCHours(), value.getUTCMinutes());
+  if (typeof value === 'number' && value >= 0 && value < 1) {
+    const minutes = Math.round(value * 1440);
+    return minutes < 1440
+      ? clock(Math.floor(minutes / 60), minutes % 60)
+      : null;
   }
-  const parts = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(plainText(value).trim());
+  const parts = WRITTEN_TIME.exec(plainText(value).trim());
   if (!parts) return null;
-  const hours = Number(parts[1]);
+  let hours = Number(parts[1]);
   const minutes = Number(parts[2]);
   if (hours > 23 || minutes > 59) return null;
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  const half = parts[3]?.toLowerCase();
+  if (half === 'a') {
+    if (hours > 12) return null;
+    hours %= 12;
+  } else if (half === 'p' && hours < 12) hours += 12;
+  return clock(hours, minutes);
+}
+
+const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
+const DAY_MS = 86_400_000;
+
+/** Un número de Excel sin formato de fecha (46392) a su fecha; null si no lo es. */
+function excelSerial(value: unknown): Date | null {
+  return typeof value === 'number' && value > 20_000 && value < 80_000
+    ? new Date(EXCEL_EPOCH + Math.round(value * DAY_MS))
+    : null;
+}
+
+const WRITTEN_DATE =
+  /^(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})(?:[T\s,]+(\S.*))?$/;
+
+/** La fecha según el orden del formato, y la hora si va en la misma celda. */
+function writtenDate(
+  value: unknown,
+  order: DateOrder,
+): { date: string; rest: unknown } | null {
+  const cell = value instanceof Date ? value : excelSerial(value);
+  if (cell)
+    return Number.isNaN(cell.getTime())
+      ? null
+      : {
+          date: cell.toISOString().slice(0, 10),
+          // Medianoche exacta es una celda de solo fecha: no trae hora.
+          rest: cell.getTime() % DAY_MS === 0 ? '' : cell,
+        };
+  const parts = WRITTEN_DATE.exec(plainText(value).trim());
+  if (!parts) return null;
+  const [, a, b, c, rest] = parts;
+  // Con el año delante no hay duda, diga lo que diga el formato.
+  const [year, month, day] =
+    a.length === 4 || order === DateOrder.YMD
+      ? [a, b, c]
+      : order === DateOrder.MDY
+        ? [c, a, b]
+        : [c, b, a];
+  if (day.length > 2 || (year.length !== 4 && year.length !== 2)) return null;
+  const full = year.length === 2 ? `20${year}` : year;
+  return {
+    date: `${full}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`,
+    rest: rest ?? '',
+  };
 }
 
 export interface RawFields {
@@ -154,6 +246,9 @@ export interface RawFields {
   procedure: unknown;
   office: unknown;
   professional: unknown;
+  /** Nombres y apellidos en columnas aparte (SPEC-49). */
+  patientFirstName?: unknown;
+  patientLastName?: unknown;
 }
 
 const text = (value: unknown) => normalizeSpaces(plainText(value));
@@ -210,11 +305,78 @@ export function parseRow(
     documentType: text(raw.documentType) || null,
     patientDocument: document,
     patientName,
+    patientFirstName: null,
     cups: text(raw.cups) || null,
     procedure: procedure || null,
-    professional: { key: keyOf(professionalName), name: professionalName },
+    professional: {
+      key: keyOf(professionalName),
+      name: professionalName,
+      written: professionalName,
+    },
     office: officeName ? { key: keyOf(officeName), name: officeName } : null,
     service: serviceOfAppointment(procedure, officeName),
+  };
+}
+
+const ORDER_TEXT: Record<DateOrder, string> = {
+  [DateOrder.DMY]: 'día/mes/año (DD/MM/AAAA)',
+  [DateOrder.MDY]: 'mes/día/año (MM/DD/AAAA)',
+  [DateOrder.YMD]: 'año/mes/día (AAAA/MM/DD)',
+};
+
+/**
+ * Una fila de un formato del negocio (SPEC-49): sin especialidad ni
+ * consultorio, con el documento solo si viene, y los nombres en su orden.
+ * `withTime`: la hora tiene su columna; si no, va en la celda de la fecha.
+ */
+export function parseFormatRow(
+  row: number,
+  raw: RawFields,
+  timeZone: string,
+  rules: FormatRules & { withTime: boolean },
+): ReportRow | RowError {
+  const apart =
+    text(raw.patientFirstName) !== '' || text(raw.patientLastName) !== '';
+  const patient = apart
+    ? nameFromParts(text(raw.patientFirstName), text(raw.patientLastName))
+    : orderedName(text(raw.patientName), rules.nameOrder);
+  const written = writtenDate(raw.date, rules.dateOrder);
+  if (!written || !isValidDate(written.date))
+    return rejection(
+      row,
+      patient.full,
+      !text(raw.date)
+        ? 'Falta la fecha de la cita.'
+        : `La fecha "${text(raw.date)}" ${written ? 'no existe en el calendario' : 'no se entiende'}. El formato la espera como ${ORDER_TEXT[rules.dateOrder]}.`,
+    );
+  const timeCell = rules.withTime ? raw.time : written.rest;
+  const time = normalizeTime(timeCell);
+  if (!time) return rejection(row, patient.full, timeReason(timeCell));
+  if (!patient.full) return { row, reason: 'Falta el nombre del paciente.' };
+  const professional = text(raw.professional);
+  if (!professional)
+    return rejection(
+      row,
+      patient.full,
+      'Falta el profesional que atiende la cita.',
+    );
+  return {
+    row,
+    date: written.date,
+    startsAt: instantOf(written.date, time, timeZone),
+    documentType: text(raw.documentType) || null,
+    patientDocument: normalizeDocument(text(raw.document)) || null,
+    patientName: patient.full,
+    patientFirstName: patient.first,
+    cups: text(raw.cups) || null,
+    procedure: text(raw.procedure) || null,
+    professional: {
+      key: keyOf(professional),
+      name: orderedName(professional, rules.nameOrder).full,
+      written: professional,
+    },
+    office: null,
+    service: null,
   };
 }
 

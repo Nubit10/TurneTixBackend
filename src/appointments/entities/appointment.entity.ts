@@ -20,6 +20,8 @@ import {
 export const APPOINTMENT_OF_DAY = 'appointment_of_day';
 /** Un cupo no se entrega dos veces A MANO; el reporte sí apila pacientes. */
 export const APPOINTMENTS_MANUAL_SLOT = 'appointments_manual_slot';
+/** Lo mismo que `APPOINTMENT_OF_DAY` para quien llegó sin documento (SPEC-49). */
+export const APPOINTMENT_WITHOUT_DOCUMENT = 'appointment_without_document';
 export const APPOINTMENT_PROFESSIONAL_FK = 'appointments_professional_fk';
 export const APPOINTMENT_SERVICE_FK = 'appointments_service_fk';
 export const APPOINTMENT_EXTERNAL_ID =
@@ -31,6 +33,12 @@ export const APPOINTMENT_EXTERNAL_ID =
   APPOINTMENT_OF_DAY,
   ['businessId', 'date', 'patientDocument', 'professionalId', 'startsAt'],
   { unique: true },
+)
+// En Postgres dos nulos no chocan: sin documento manda el nombre.
+@Index(
+  APPOINTMENT_WITHOUT_DOCUMENT,
+  ['businessId', 'date', 'professionalId', 'startsAt', 'patientKey'],
+  { unique: true, where: `"patientDocument" IS NULL` },
 )
 @Index(
   APPOINTMENTS_MANUAL_SLOT,
@@ -55,9 +63,12 @@ export class Appointment {
   @Column('uuid')
   businessId: string;
 
-  /** Normalizado al guardar (`normalizeDocument`). */
-  @Column('text')
-  patientDocument: string;
+  /**
+   * Normalizado al guardar (`normalizeDocument`). Null si el archivo de citas
+   * del negocio no lo trae (SPEC-49).
+   */
+  @Column('text', { nullable: true })
+  patientDocument: string | null;
 
   /** Tal como lo trae el reporte (CC, TI, RC); solo lo llena la carga. */
   @Column('text', { nullable: true })
@@ -65,6 +76,14 @@ export class Appointment {
 
   @Column('text')
   patientName: string;
+
+  /** Los nombres sin los apellidos, si el archivo permite saberlo (SPEC-49). */
+  @Column('text', { nullable: true })
+  patientFirstName: string | null;
+
+  /** `personKey(patientName)`: solo en las citas sin documento (SPEC-49). */
+  @Column('text', { nullable: true })
+  patientKey: string | null;
 
   @Column('uuid')
   professionalId: string;

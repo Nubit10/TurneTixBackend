@@ -2,19 +2,30 @@
  * Leer el archivo del reporte: XML (`<Detalles …/>` con todo en atributos) o
  * XLSX (la misma tabla con títulos encima). Se decide por el CONTENIDO, no por
  * la extensión: el servidor de informes exporta un `.xls` que por dentro es XML.
+ * Un XLSX puede ser de otro sistema: `report-format.ts` dice de cuál (SPEC-49).
  *
  * El XML se lee con expresiones regulares: lo genera siempre el mismo informe,
  * es plano y sin anidar. Si cambia de forma, lo que falla es encontrar filas, y
  * eso se avisa; no se lee mal un dato en silencio.
  */
+import { FormatSource, ReportFormat } from '../interfaces/import-format';
 import {
+  describeUnknown,
+  headerName,
+  kubappFor,
+  Positions,
+  positionsOf,
+  SALUD_PLUS,
+  savedFor,
+} from './report-format';
+import {
+  parseFormatRow,
   RawFields,
   ReportRead,
   ReportRow,
   RowError,
   gather,
   parseRow,
-  plainText,
 } from './report-row';
 
 /**
@@ -84,8 +95,13 @@ export function readXml(content: string, timeZone: string): ReportRead {
   );
 }
 
-/** Cómo se llama cada columna, sin tildes, mayúsculas ni puntos. */
-const COLUMNS: Record<keyof RawFields, string[]> = {
+type SaludPlusField = Exclude<
+  keyof RawFields,
+  'patientFirstName' | 'patientLastName'
+>;
+
+/** Cómo se llama cada columna de Salud Plus, sin tildes, mayúsculas ni puntos. */
+const COLUMNS: Record<SaludPlusField, string[]> = {
   date: ['fecha'],
   time: ['hora'],
   documentType: ['tipo', 'tipo doc', 'tipo documento'],
@@ -97,7 +113,7 @@ const COLUMNS: Record<keyof RawFields, string[]> = {
   professional: ['nombre prof', 'profesional', 'nombre profesional'],
 };
 
-const REQUIRED: Array<[keyof RawFields, string]> = [
+const REQUIRED: Array<[SaludPlusField, string]> = [
   ['date', 'Fecha'],
   ['time', 'Hora'],
   ['document', 'Documento'],
@@ -105,32 +121,130 @@ const REQUIRED: Array<[keyof RawFields, string]> = [
   ['professional', 'Nombre prof.'],
 ];
 
-function headerName(value: unknown): string {
-  return plainText(value)
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[.]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /** Por NOMBRE, no por posición: el informe se exporta con las columnas marcadas. */
 function mapColumns(
   header: unknown[],
-): Partial<Record<keyof RawFields, number>> {
-  const positions: Partial<Record<keyof RawFields, number>> = {};
+): Partial<Record<SaludPlusField, number>> {
+  const positions: Partial<Record<SaludPlusField, number>> = {};
   header.forEach((cell, index) => {
     const name = headerName(cell);
     if (!name) return;
     for (const [field, aliases] of Object.entries(COLUMNS) as Array<
-      [keyof RawFields, string[]]
+      [SaludPlusField, string[]]
     >) {
       if (positions[field] === undefined && aliases.includes(name))
         positions[field] = index;
     }
   });
   return positions;
+}
+
+/** Títulos que solo escribe Salud Plus. */
+const SALUD_PLUS_MARKS = ['nombre prof', 'nombre proc'];
+
+/**
+ * El encabezado de Salud Plus: con todo lo obligatorio, o con un título que
+ * solo usa él (y entonces `readMatrix` dice qué columnas le faltan).
+ */
+const isSaludPlus = (row: unknown[]) => {
+  const positions = mapColumns(row);
+  if (REQUIRED.every(([field]) => positions[field] !== undefined)) return true;
+  return (
+    positions.document !== undefined &&
+    positions.patientName !== undefined &&
+    Array.from(row, headerName).some((name) => SALUD_PLUS_MARKS.includes(name))
+  );
+};
+
+export interface FormatChoice {
+  /** Los guardados del negocio, del más reciente al más viejo. */
+  saved?: readonly ReportFormat[];
+  /** El que acaba de configurar el administrador: se usa ese y ningún otro. */
+  chosen?: ReportFormat;
+}
+
+export const NEW_FORMAT =
+  'Este archivo tiene un formato nuevo. Indica qué es cada columna.';
+const NO_TABLE =
+  'No se encontró la tabla de citas en el archivo. La primera hoja debe traer una fila con los títulos de las columnas y, debajo, una cita por fila.';
+const CHOSEN_NOT_HERE =
+  'El archivo no trae las columnas elegidas para ese formato. Revisa que sea el archivo correcto.';
+
+/** La hoja con el formato que le toca (SPEC-49, regla 2). */
+export function readSheet(
+  matrix: unknown[][],
+  timeZone: string,
+  { saved = [], chosen }: FormatChoice = {},
+): ReportRead {
+  const candidates = chosen ? [chosen] : saved;
+  for (const [at, row] of matrix.entries()) {
+    const found = savedFor(candidates, row);
+    if (found)
+      return readWithFormat(matrix, at, found.format, found.positions, {
+        timeZone,
+        source: 'saved',
+      });
+  }
+  if (chosen) return onlyError(CHOSEN_NOT_HERE);
+  for (const [at, row] of matrix.entries()) {
+    if (isSaludPlus(row))
+      return {
+        ...readMatrix(matrix, timeZone),
+        format: { name: SALUD_PLUS, source: 'builtin' },
+      };
+    const kubapp = kubappFor(row);
+    const positions = positionsOf(kubapp, row);
+    if (positions)
+      return readWithFormat(matrix, at, kubapp, positions, {
+        timeZone,
+        source: 'builtin',
+      });
+  }
+  const unknown = describeUnknown(matrix);
+  return unknown ? { ...onlyError(NEW_FORMAT), unknown } : onlyError(NO_TABLE);
+}
+
+function readWithFormat(
+  matrix: unknown[][],
+  headerAt: number,
+  format: ReportFormat,
+  positions: Positions,
+  { timeZone, source }: { timeZone: string; source: FormatSource },
+): ReportRead {
+  const cell = (row: unknown[], field: keyof Positions) => {
+    const index = positions[field];
+    return index === undefined ? '' : row[index];
+  };
+  const parsed: Array<ReportRow | RowError> = [];
+  for (let i = headerAt + 1; i < matrix.length; i += 1) {
+    const row = matrix[i];
+    if (row.every((value) => cellText(value) === '')) continue;
+    parsed.push(
+      parseFormatRow(
+        i + 1,
+        {
+          date: cell(row, 'date'),
+          time: cell(row, 'time'),
+          documentType: cell(row, 'documentType'),
+          document: cell(row, 'document'),
+          patientName: cell(row, 'patientName'),
+          patientFirstName: cell(row, 'patientFirstName'),
+          patientLastName: cell(row, 'patientLastName'),
+          cups: cell(row, 'cups'),
+          procedure: cell(row, 'procedure'),
+          office: '',
+          professional: cell(row, 'professional'),
+        },
+        timeZone,
+        {
+          dateOrder: format.dateOrder,
+          nameOrder: format.nameOrder,
+          withTime: positions.time !== undefined,
+        },
+      ),
+    );
+  }
+  return { ...gather(parsed), format: { name: format.name, source } };
 }
 
 /** La hoja como matriz de celdas: el encabezado se BUSCA. */
@@ -160,7 +274,7 @@ export function readMatrix(matrix: unknown[][], timeZone: string): ReportRead {
       ],
       dates: [],
     };
-  const cell = (row: unknown[], field: keyof RawFields) => {
+  const cell = (row: unknown[], field: SaludPlusField) => {
     const index = positions[field];
     return index === undefined ? '' : row[index];
   };
@@ -226,22 +340,27 @@ async function withReason(
 export async function readReportFile(
   data: Uint8Array,
   timeZone: string,
+  choice: FormatChoice = {},
 ): Promise<ReportRead> {
   if (isZip(data) && data.length > MAX_XLSX_BYTES)
     return onlyError(XLSX_TOO_BIG);
   if (isZip(data))
-    return withReason(() => readXlsx(data, timeZone), XLSX_DAMAGED);
+    return withReason(() => readXlsx(data, timeZone, choice), XLSX_DAMAGED);
   if (isLegacyExcel(data)) return onlyError(LEGACY_EXCEL);
   return withReason(() => {
     // Como el monolito: sin `fatal`. `TextDecoder` ya quita el BOM inicial.
     const content = new TextDecoder('utf-8').decode(data);
-    return Promise.resolve(readXml(content, timeZone));
+    return Promise.resolve({
+      ...readXml(content, timeZone),
+      format: { name: SALUD_PLUS, source: 'builtin' as const },
+    });
   }, XML_DAMAGED);
 }
 
 async function readXlsx(
   data: Uint8Array,
   timeZone: string,
+  choice: FormatChoice,
 ): Promise<ReportRead> {
   // Solo aquí: la mayoría de las cargas son XML y no la necesitan.
   const { Workbook } = await import('exceljs');
@@ -255,7 +374,7 @@ async function readXlsx(
     matrix[row.number - 1] = values.map(cellValue);
   });
   for (let i = 0; i < matrix.length; i += 1) matrix[i] ??= [];
-  return readMatrix(matrix, timeZone);
+  return readSheet(matrix, timeZone, choice);
 }
 
 /** Fórmulas, hipervínculos y texto enriquecido llegan como objetos. */

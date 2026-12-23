@@ -115,7 +115,7 @@ export interface PhotoInput {
   now: string;
   columns: readonly BoardColumn[];
   abbreviations: readonly Abbreviation[];
-  documents: ReadonlyMap<string, string>;
+  documents: ReadonlyMap<string, string | null>;
   programs: ReadonlyMap<string, readonly string[]>;
   specialties: ReadonlyMap<string, readonly string[]>;
   /** Consultorios de un servicio de fila compartida: libres, sin médico. */

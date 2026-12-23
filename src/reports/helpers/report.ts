@@ -120,7 +120,10 @@ export function byProfessional(
 
 /** "CC 1234567", o "—" si el turno no vino de una cita. */
 export function documentOf(
-  appointment: { documentType: string | null; patientDocument: string } | null,
+  appointment: {
+    documentType: string | null;
+    patientDocument: string | null;
+  } | null,
 ): string {
   if (!appointment?.patientDocument) return NONE;
   return [appointment.documentType, appointment.patientDocument]

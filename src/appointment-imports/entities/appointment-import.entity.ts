@@ -26,6 +26,10 @@ export class AppointmentImport {
   @Column('text')
   fileName: string;
 
+  /** Con qué formato se leyó (SPEC-49). Null en las cargas anteriores. */
+  @Column('text', { nullable: true })
+  formatName: string | null;
+
   /** Sin FK: es un rastro. */
   @Column('uuid', { nullable: true })
   uploadedBy: string | null;

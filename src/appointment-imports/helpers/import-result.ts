@@ -5,6 +5,7 @@
  * más": el detalle sigue en el resumen y en el evento. Puro.
  */
 import { Shift } from '../../professionals/interfaces/shift';
+import type { FormatUsed } from '../interfaces/import-format';
 
 export interface ReportAndManual {
   report: string;
@@ -42,6 +43,10 @@ export interface SummaryForResult {
   notMoved: readonly string[];
   joined: readonly ReportAndManual[];
   similar: readonly ReportAndManual[];
+  /** SPEC-49: con qué formato se leyó, las que cambiaron de hora y los médicos sin consultorio. */
+  format: FormatUsed;
+  moved: number;
+  toConfigure: readonly { id: string; name: string }[];
 }
 
 export type ImportTone = 'success' | 'with-problems' | 'nothing';
@@ -77,7 +82,8 @@ const TITLES: Record<ImportTone, (problems: number) => string> = {
   nothing: () => 'No se cargó ninguna cita',
 };
 
-const inAgenda = (s: SummaryForResult) => s.created + s.updated + s.skipped;
+const inAgenda = (s: SummaryForResult) =>
+  s.created + s.updated + s.moved + s.skipped;
 const saved = (s: SummaryForResult) => inAgenda(s) + s.hidden.appointments;
 
 function toneOf(summary: SummaryForResult): ImportTone {
@@ -130,23 +136,38 @@ function hiddenNotice(hidden: SummaryForResult['hidden']): string | null {
 }
 
 function notices(summary: SummaryForResult): string[] {
+  // El sistema por su nombre; un formato propio, "el archivo".
+  const known = summary.format.source === 'builtin';
+  const From = known ? summary.format.name : 'El archivo';
+  const from = known ? summary.format.name : 'el archivo';
+  const { moved, toConfigure } = summary;
   return [
+    ...(moved > 0
+      ? [
+          `${moved} ${plural(moved, 'cita cambió', 'citas cambiaron')} de hora o de día: se ${plural(moved, 'movió', 'movieron')}, no se ${plural(moved, 'repitió', 'repitieron')}.`,
+        ]
+      : []),
+    ...(toConfigure.length > 0
+      ? [
+          `Sin consultorio no se puede llamar a los pacientes. Asígnaselo en Profesionales a: ${writtenList(toConfigure.map((p) => p.name))}.`,
+        ]
+      : []),
     ...summary.fixedOfficeKept.map(
       (k) =>
-        `Salud Plus trajo a ${k.professional} en ${k.reported}; se dejó en ${k.fixed} (consultorio fijo).`,
+        `${From} trajo a ${k.professional} en ${k.reported}; se dejó en ${k.fixed} (consultorio fijo).`,
     ),
     ...summary.notMoved.map(
       (name) =>
-        `${name} se dejó en su consultorio: Salud Plus lo traía en uno fuera de uso y tiene pacientes en la sala.`,
+        `${name} se dejó en su consultorio: ${from} lo traía en uno fuera de uso y tiene pacientes en la sala.`,
     ),
     ...summary.joined.map(
       (j) =>
-        `${j.manual}, creado a mano, llegó en Salud Plus: se unió y aparece una sola vez.`,
+        `${j.manual}, creado a mano, llegó en ${from}: se unió y aparece una sola vez.`,
     ),
     ...summary.similar.map((s) =>
       s.manualInactive
-        ? `Salud Plus trajo a ${s.report}; ${s.manual} (creado a mano) se llama igual pero está desactivado, así que no se unieron: revísalo en Profesionales.`
-        : `Salud Plus trajo a ${s.report}, parecido a ${s.manual} (creado a mano). No se unieron: revísalo en Profesionales.`,
+        ? `${From} trajo a ${s.report}; ${s.manual} (creado a mano) se llama igual pero está desactivado, así que no se unieron: revísalo en Profesionales.`
+        : `${From} trajo a ${s.report}, parecido a ${s.manual} (creado a mano). No se unieron: revísalo en Profesionales.`,
     ),
   ];
 }
@@ -186,10 +207,12 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** El detalle del evento `CITAS_IMPORTADAS`: cifras y catálogo, sin pacientes. */
 export function importDetail(summary: {
   importId: string;
+  format: FormatUsed;
   dates: readonly string[];
   rowsRead: number;
   created: number;
   updated: number;
+  moved: number;
   skipped: number;
   errors: readonly unknown[];
   hidden: { appointments: number; professionals: readonly string[] };
@@ -210,6 +233,7 @@ export function importDetail(summary: {
     list.length > 0 ? { [key]: list } : {};
   return {
     importId: summary.importId,
+    format: summary.format.name,
     dates: summary.dates,
     rowsRead: summary.rowsRead,
     created: summary.created,
@@ -217,6 +241,7 @@ export function importDetail(summary: {
     skipped: summary.skipped,
     errors: summary.errors.length,
     notIncluded: summary.notIncluded,
+    ...(summary.moved ? { moved: summary.moved } : {}),
     ...(summary.hidden.appointments
       ? { hidden: summary.hidden.appointments }
       : {}),

@@ -3,7 +3,11 @@ import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { Appointment } from '../appointments/entities/appointment.entity';
-import { todayIn, wallClockOf } from '../appointments/helpers/local-time';
+import {
+  todayIn,
+  utcOffsetOf,
+  wallClockOf,
+} from '../appointments/helpers/local-time';
 import { AppointmentStatus } from '../appointments/interfaces/appointment-status';
 import { Business } from '../businesses/entities/business.entity';
 import { currentFor } from '../common/helpers/catalog-name';
@@ -67,6 +71,7 @@ interface Loaded {
   deskSeats: Set<string>;
   /** Para precalentar (SPEC-23): el día y lo que la voz dice del médico. */
   today: string;
+  timeZone: string;
   serviceNames: Map<string, string>;
   programs: Map<string, string[]>;
   specialties: Map<string, string[]>;
@@ -108,10 +113,15 @@ export class BoardService implements OnModuleDestroy {
 
   /** `GET /tickets/board`: la foto (de la caché) y la hora del servidor. */
   async photo(businessId: string) {
-    const { photo } = await this.cache.get(businessId, () =>
+    const { photo, timeZone } = await this.cache.get(businessId, () =>
       this.load(businessId),
     );
-    return { ...photo, now: new Date().toISOString() };
+    const now = new Date();
+    return {
+      ...photo,
+      now: now.toISOString(),
+      utcOffset: utcOffsetOf(now, timeZone),
+    };
   }
 
   /**
@@ -212,6 +222,7 @@ export class BoardService implements OnModuleDestroy {
           timesCalled: 0,
           calledAt: null,
           patientName: says('patient') ? t.patientName : null,
+          patientFirstName: t.patientFirstName,
           program: onlyOne(loaded.programs.get(professionalId)),
           specialty: onlyOne(loaded.specialties.get(professionalId)),
         }),
@@ -375,6 +386,7 @@ export class BoardService implements OnModuleDestroy {
           placeByName: shared.has(slot.officeId),
           namedOnScreen: named.has(slot.officeId),
           patientName: sayName ? call.patientName : null,
+          patientFirstName: call.patientFirstName,
           program: doctor ? onlyOne(programs.get(doctor)) : null,
           specialty: doctor ? onlyOne(specialties.get(doctor)) : null,
         });
@@ -386,6 +398,7 @@ export class BoardService implements OnModuleDestroy {
       named,
       deskSeats,
       today,
+      timeZone,
       serviceNames,
       programs,
       specialties,

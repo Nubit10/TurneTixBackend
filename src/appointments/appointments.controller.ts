@@ -101,7 +101,7 @@ export class AppointmentsController {
     return this.appointmentsService.schedulePage(user, professionalId, dto);
   }
 
-  /** El documento va en el cuerpo, nunca en la URL. */
+  /** El documento o el nombre (SPEC-49) van en el cuerpo, nunca en la URL. */
   @Post('search')
   @HttpCode(200)
   @RequireSection('arrivals', 'appointments')
@@ -109,7 +109,7 @@ export class AppointmentsController {
     @GetUser() user: AuthenticatedUser,
     @Body() dto: SearchAppointmentsDto,
   ) {
-    return this.appointmentsService.search(user, dto.document);
+    return this.appointmentsService.search(user, dto);
   }
 
   /** La llave de acción, y además Citas o Agenda (en el service). */

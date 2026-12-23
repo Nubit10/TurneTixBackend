@@ -101,15 +101,7 @@ export function namePartProblem(
   return null;
 }
 
-/** Para comparar personas (regla 9): sin tildes, mayúsculas ni espacios de más. */
-export function personKey(fullName: string): string {
-  return fullName
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLocaleLowerCase('es')
-    .replace(/[^a-zñ0-9]+/g, ' ')
-    .trim();
-}
+export { personKey } from '../../common/helpers/person-key';
 
 /** "Juan Pérez" → { firstName: "Juan", lastName: "Pérez" } con lo guardado. */
 export function splitName(

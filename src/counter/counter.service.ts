@@ -678,6 +678,7 @@ export class CounterService {
         placeByName: true,
         namedOnScreen: !!office.screenName,
         patientName: ticket.patientName,
+        patientFirstName: ticket.patientFirstName,
       });
       const event: RealtimeEvent = {
         type: 'ticket.called',

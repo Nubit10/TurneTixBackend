@@ -87,6 +87,10 @@ function offsetMs(instant: number, timeZone: string): number {
   return asUtc - Math.floor(instant / 1000) * 1000;
 }
 
+/** Lo mismo en minutos (Colombia, -300): un televisor viejo no sabe de zonas. */
+export const utcOffsetOf = (instant: Date, timeZone: string): number =>
+  Math.round(offsetMs(instant.getTime(), timeZone) / 60_000);
+
 /** El instante en que el reloj del negocio marca ese día y esa hora. */
 export function instantOf(date: string, time: string, timeZone: string): Date {
   const [year, month, day] = date.split('-').map(Number);

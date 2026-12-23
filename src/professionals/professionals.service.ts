@@ -19,7 +19,11 @@ import {
 } from 'typeorm';
 import { Appointment } from '../appointments/entities/appointment.entity';
 import { isValidDate } from '../appointments/helpers/local-time';
-import { AppointmentStatus } from '../appointments/interfaces/appointment-status';
+import {
+  AppointmentOrigin,
+  AppointmentStatus,
+} from '../appointments/interfaces/appointment-status';
+import { SALUD_PLUS } from '../appointment-imports/helpers/report-format';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -91,12 +95,22 @@ const sharedService = (name: string) =>
   `${name} atiende por orden de llegada, así que no lleva profesionales asignados.`;
 const hasAppointments = (name: string, service: string) =>
   `${name} tiene citas programadas en ${service}. Atiéndelas o cancélalas antes de cambiarle el servicio.`;
+const patientsInRoom = (name: string, open: number) =>
+  `${name} tiene ${open === 1 ? 'un paciente' : `${open} pacientes`} en la sala hoy. Termina de atender antes de cambiarle el servicio.`;
 const INACTIVE = 'El profesional indicado no existe o está inactivo.';
 const INVALID_DATE = 'Indica una fecha que exista, en formato AAAA-MM-DD.';
 const NOT_PENDING =
   'Uno de los cambios temporales elegidos ya no está vigente o no es de este médico. Vuelve a abrir la ventana.';
 const MOVED_MEANWHILE =
   'Otra persona acaba de mover a un médico. Vuelve a intentarlo.';
+
+/** La cita entró con un archivo que no trae el servicio (SPEC-49). */
+const followsTheDoctor = (a: Appointment): boolean => {
+  const format = a.appointmentImport?.formatName;
+  return (
+    a.origin === AppointmentOrigin.IMPORT && !!format && format !== SALUD_PLUS
+  );
+};
 
 /** Un médico mudado de consultorio habitual y cómo estaba antes, para auditarlo. */
 interface Moved {
@@ -284,6 +298,7 @@ export class ProfessionalsService {
       professional.name = dto.name;
     }
 
+    let appointmentsFollow = false;
     if (
       dto.serviceId !== undefined &&
       dto.serviceId !== professional.serviceId
@@ -293,7 +308,10 @@ export class ProfessionalsService {
         dto.serviceId,
       );
       ensureByProfessional(service);
-      await this.ensureCanChangeService(professional, service);
+      appointmentsFollow = await this.ensureCanChangeService(
+        professional,
+        service,
+      );
       professional.serviceId = service.id;
     }
 
@@ -335,7 +353,7 @@ export class ProfessionalsService {
     if (deactivated) await this.ensureCanBeDeactivated(professional);
     if (dto.isActive !== undefined) professional.isActive = dto.isActive;
 
-    await this.save(professional);
+    await this.save(professional, appointmentsFollow);
 
     await this.record(
       user,
@@ -661,20 +679,38 @@ export class ProfessionalsService {
   /**
    * Citas programadas de hoy en adelante (SPEC-09), o pacientes sin cerrar hoy
    * hacia un servicio desactivado (SPEC-46).
+   *
+   * SPEC-49, regla 11: si todas entraron con un archivo que no dice el
+   * servicio, llevan el de la ficha y se van con él (devuelve `true`). Si no,
+   * el médico recién cargado no se podría configurar.
    */
   private async ensureCanChangeService(
     professional: Professional,
     next: Service,
-  ): Promise<void> {
+  ): Promise<boolean> {
     await this.ensureInUse(professional, next.name, next.isActive);
     const today = await this.officeAssignments.today(professional.businessId);
-    const pending = await this.dataSource.manager.existsBy(Appointment, {
-      businessId: professional.businessId,
-      professionalId: professional.id,
-      status: AppointmentStatus.SCHEDULED,
-      date: MoreThanOrEqual(today),
+    const pending = await this.dataSource.manager.find(Appointment, {
+      where: {
+        businessId: professional.businessId,
+        professionalId: professional.id,
+        status: AppointmentStatus.SCHEDULED,
+        date: MoreThanOrEqual(today),
+      },
+      select: {
+        id: true,
+        origin: true,
+        appointmentImport: { id: true, formatName: true },
+      },
+      relations: { appointmentImport: true },
     });
-    if (!pending) return;
+    if (!pending.length) return false;
+    if (pending.every(followsTheDoctor)) {
+      const open = await this.openToday(professional);
+      if (open > 0)
+        throw new BadRequestException(patientsInRoom(professional.name, open));
+      return true;
+    }
     const current = await this.dataSource.manager.findOneBy(Service, {
       id: professional.serviceId,
     });
@@ -780,10 +816,29 @@ export class ProfessionalsService {
     if (taken) throw new BadRequestException(nameTaken(name.trim()));
   }
 
-  /** Si dos guardan a la vez y gana el índice único: el mismo mensaje. */
-  private async save(professional: Professional) {
+  /**
+   * Si dos guardan a la vez y gana el índice único: el mismo mensaje.
+   * `appointmentsFollow`: sus citas programadas pasan a su servicio (SPEC-49).
+   */
+  private async save(professional: Professional, appointmentsFollow = false) {
+    const today =
+      appointmentsFollow &&
+      (await this.officeAssignments.today(professional.businessId));
     try {
-      await this.professionalRepository.save(professional);
+      await this.dataSource.transaction(async (manager) => {
+        await manager.save(professional);
+        if (today)
+          await manager.update(
+            Appointment,
+            {
+              businessId: professional.businessId,
+              professionalId: professional.id,
+              status: AppointmentStatus.SCHEDULED,
+              date: MoreThanOrEqual(today),
+            },
+            { serviceId: professional.serviceId },
+          );
+      });
     } catch (error) {
       if (isUniqueViolation(error, PROFESSIONAL_NAME_UNIQUE))
         throw new BadRequestException(nameTaken(professional.name));

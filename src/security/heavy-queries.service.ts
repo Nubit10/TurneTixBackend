@@ -15,7 +15,12 @@ import { TooManyRequests } from './helpers/request-throttle';
  * `statistics`, las Estadísticas (SPEC-29), con los cupos del monolito.
  */
 export type HeavyQuery =
-  'history' | 'statistics' | 'import' | 'purge_preview' | 'purge';
+  | 'history'
+  | 'statistics'
+  | 'import'
+  | 'import_preview'
+  | 'purge_preview'
+  | 'purge';
 
 interface Limit {
   perUser: number;
@@ -31,6 +36,8 @@ export const HEAVY_QUERY_LIMITS: Record<HeavyQuery, Limit> = {
   history: { perUser: 120, perOrigin: 1200, windowMs: ONE_MINUTE },
   statistics: { perUser: 60, perOrigin: 600, windowMs: ONE_MINUTE },
   import: { perUser: 20, perOrigin: 60, windowMs: 10 * ONE_MINUTE },
+  // Configurar un formato (SPEC-49): se corrige una columna y se vuelve a mirar.
+  import_preview: { perUser: 60, perOrigin: 120, windowMs: 10 * ONE_MINUTE },
   purge_preview: { perUser: 60, perOrigin: 300, windowMs: 10 * ONE_MINUTE },
   purge: { perUser: 10, perOrigin: 30, windowMs: 10 * ONE_MINUTE },
 };

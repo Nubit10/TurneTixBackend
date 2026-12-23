@@ -1,0 +1,16 @@
+{
+  "id": "/tv",
+  "name": "Turnetix TV",
+  "short_name": "Turnetix TV",
+  "description": "La cartelera de turnos de la sala de espera",
+  "lang": "es",
+  "start_url": "/tv",
+  "scope": "/tv",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a2634",
+  "theme_color": "#0a2634",
+  "icons": [
+    { "src": "/img/turnetix-marca.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

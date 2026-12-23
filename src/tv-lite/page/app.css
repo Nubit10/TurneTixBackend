@@ -1,0 +1,56 @@
+/*
+ * Cartelera liviana (SPEC-51). Para navegadores viejos: sin grid, sin flex, sin
+ * variables. 1rem = 1 % del lado corto de la pantalla (lo pone app.js).
+ */
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #e9f2fd; }
+body { font-family: Roboto, "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #0b3b7a; font-size: 3rem; cursor: none; }
+body.pointer { cursor: default; }
+p, h1 { margin: 0; }
+.full { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; }
+
+#start { background: #0a2634; color: #fff; text-align: center; padding-top: 38vh; box-sizing: border-box; font-size: 4rem; }
+#start .small { font-size: 2.4rem; margin-top: 3rem; opacity: .75; }
+
+#pair { background: #eef5ff; text-align: center; }
+.pair-box { position: absolute; top: 50%; left: 0; width: 100%; -webkit-transform: translateY(-50%); -ms-transform: translateY(-50%); transform: translateY(-50%); }
+.brand { font-size: 5rem; font-weight: bold; color: #0b3b7a; }
+.brand span { color: #1668d9; }
+#pair h1 { font-size: 6rem; line-height: 1.2; margin-top: 2rem; color: #0a1f4a; }
+#pair-code { display: inline-block; margin: 3.4rem 0 1.6rem; padding: 1rem 6rem; font-size: 19rem; line-height: 1.15; font-weight: bold; letter-spacing: .04em; color: #1668d9; background: #dbe8fd; border-radius: 3rem; white-space: nowrap; min-width: 60rem; }
+#pair-note { font-size: 2.8rem; color: #4a5c78; min-height: 3.6rem; }
+.steps { font-size: 3.2rem; line-height: 1.6; margin-top: 2.4rem; color: #2b4366; }
+
+#header { position: absolute; top: 1.6rem; left: 1.8rem; right: 1.8rem; height: 10rem; background: #fff; border-radius: 2.2rem; box-shadow: 0 .4rem 2rem rgba(11,59,122,.12); overflow: hidden; }
+#logo { position: absolute; left: 2.4rem; top: 1rem; width: 8rem; height: 8rem; background: center center no-repeat; background-size: contain; }
+#business { position: absolute; left: 13rem; right: 62rem; top: 0; line-height: 10rem; font-size: 4.2rem; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mark { position: absolute; right: 34rem; top: 0; line-height: 10rem; font-size: 3.6rem; font-weight: bold; color: #1668d9; }
+#clock { position: absolute; right: 2.4rem; top: 2rem; height: 6rem; line-height: 6rem; padding: 0 2.6rem; border-radius: 3rem; background: #dceafb; font-size: 3.6rem; font-weight: bold; white-space: nowrap; }
+
+#stage { position: absolute; top: 13rem; left: 1rem; right: 1rem; bottom: 1.2rem; }
+.no-header #header { display: none; }
+.no-header #stage { top: 1rem; }
+.region { position: absolute; box-sizing: border-box; overflow: hidden; border: .8rem solid #e9f2fd; border-radius: 2.4rem; background: #fff; }
+.media { background: #0b3b7a; }
+.media video, .media .picture { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+.media video { object-fit: cover; background: #000; }
+.media .picture { background: center center no-repeat; background-size: cover; }
+.media .house { position: absolute; top: 50%; left: 6%; right: 6%; text-align: center; color: #fff; font-size: 5rem; font-weight: bold; line-height: 1.25; -webkit-transform: translateY(-50%); -ms-transform: translateY(-50%); transform: translateY(-50%); }
+.media .house .house-logo { height: 22rem; margin-bottom: 3rem; background: center center no-repeat; background-size: contain; }
+
+#queue-title { position: absolute; top: 0; left: 0; right: 0; height: 8rem; line-height: 8rem; text-align: center; font-size: 4.2rem; font-weight: bold; color: #fff; background: #0b3b7a; white-space: nowrap; overflow: hidden; }
+#cards { position: absolute; top: 8rem; left: 0; right: 0; bottom: 0; }
+#pages { position: absolute; right: 1.6rem; top: 0; line-height: 8rem; font-size: 2.8rem; color: #fff; }
+.empty { position: absolute; top: 50%; left: 4%; right: 4%; margin-top: -3rem; text-align: center; font-size: 4rem; color: #5b708f; }
+.card { position: absolute; box-sizing: border-box; overflow: hidden; border: .3rem solid #d8e5f7; border-radius: 1.8rem; background: #fff; text-align: center; }
+.card .place { color: #fff; background: #1668d9; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
+.card .name { font-weight: bold; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
+.card .detail { color: #2b4366; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
+.card.last { background: #dcebfd; border-color: #1668d9; }
+.card.last .place { background: #0b3b7a; }
+.card.fresh { border-color: #f5b301; }
+.card .tag { position: absolute; top: 0; left: 0; padding: .4rem 1.2rem; font-size: 2rem; font-weight: bold; color: #0a1f4a; background: #ffd043; border-bottom-right-radius: 1.2rem; }
+
+#offline { position: absolute; left: 50%; bottom: 2.4rem; width: 64rem; margin-left: -32rem; line-height: 6rem; text-align: center; font-size: 3rem; font-weight: bold; color: #fff; background: #b42318; border-radius: 3rem; }
+#sound { position: absolute; left: 0; right: 0; bottom: 3rem; text-align: center; }
+#sound button { font-family: inherit; font-size: 4rem; line-height: 1.2; padding: 2.4rem 5rem; color: #0a1f4a; background: #ffd043; border: .6rem solid #fff; border-radius: 6rem; box-shadow: 0 1rem 4rem rgba(0,0,0,.35); cursor: pointer; }
+#sound button:focus { outline: .5rem solid #1668d9; }

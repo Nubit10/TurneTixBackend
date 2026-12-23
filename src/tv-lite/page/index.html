@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Turnetix TV</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/api/tv/app.css">
+</head>
+<body>
+<div id="start" class="full"><p>Cargando la cartelera&hellip;</p><p class="small">Si esto no cambia, este navegador es muy viejo. Use un TV Box con la app Turnetix TV.</p></div>
+
+<div id="pair" class="full" style="display:none">
+  <div class="pair-box">
+    <p class="brand">Turnetix <span>TV</span></p>
+    <h1>Vincule este televisor</h1>
+    <p id="pair-code">&nbsp;</p>
+    <p id="pair-note">&nbsp;</p>
+    <p class="steps">En el computador o el celular, entre a Turnetix:<br><b>Ajustes &rsaquo; Sala de espera &rsaquo; Televisores &rsaquo; Vincular televisor</b><br>y escriba este c&oacute;digo.</p>
+  </div>
+</div>
+
+<div id="board" class="full" style="display:none">
+  <div id="header">
+    <div id="logo"></div>
+    <div id="business">&nbsp;</div>
+    <div id="clock"></div>
+    <div id="mark">Turnetix</div>
+  </div>
+  <div id="stage">
+    <div id="queue" class="region"><div id="queue-title">Turnos en atenci&oacute;n</div><div id="cards"></div><div id="pages"></div></div>
+    <div id="video" class="region media"></div>
+    <div id="images" class="region media"></div>
+  </div>
+</div>
+
+<div id="offline" style="display:none">Sin conexi&oacute;n. Reconectando&hellip;</div>
+<div id="sound" style="display:none"><button type="button" id="sound-button">Pulse <b>OK</b> en el control para activar el sonido</button></div>
+
+<noscript><div class="full"><p>Este navegador no puede mostrar la cartelera. Use un TV Box con la app Turnetix TV.</p></div></noscript>
+<script src="/api/tv/app.js"></script>
+</body>
+</html>

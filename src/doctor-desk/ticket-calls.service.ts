@@ -744,6 +744,7 @@ export class TicketCallsService {
         ...base,
         namedOnScreen: !!office.screenName,
         patientName: ticket.patientName,
+        patientFirstName: ticket.patientFirstName,
       });
       const event: RealtimeEvent = {
         type: 'ticket.called',

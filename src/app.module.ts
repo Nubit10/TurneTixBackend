@@ -31,6 +31,7 @@ import { MediaModule } from './media/media.module';
 import { SettingsModule } from './settings/settings.module';
 import { SpecialtiesModule } from './specialties/specialties.module';
 import { TicketsModule } from './tickets/tickets.module';
+import { TvLiteModule } from './tv-lite/tv-lite.module';
 
 import { HistoryModule } from './history/history.module';
 import { ReportsModule } from './reports/reports.module';
@@ -86,6 +87,7 @@ import { StatisticsModule } from './statistics/statistics.module';
     AppointmentsModule,
     AppointmentImportsModule,
     TicketsModule,
+    TvLiteModule,
     DoctorAccessModule,
     DoctorDeskModule,
     EndOfDayModule,

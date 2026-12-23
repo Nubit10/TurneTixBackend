@@ -222,12 +222,17 @@ export interface VoiceInput {
   timesCalled: number;
   calledAt: string | null;
   patientName?: string | null;
+  /** Solo los nombres, si se saben: dicen dónde empieza el apellido (SPEC-49). */
+  patientFirstName?: string | null;
   /** El vigente si es UNO solo. */
   program?: string | null;
   specialty?: string | null;
 }
 
 const PARTICLES = new Set(['de', 'del', 'la', 'las', 'los', 'y']);
+/** No terminan un apellido: "de la Hoz", "San Martín". */
+const goesOn = (word: string) =>
+  PARTICLES.has(word.toLocaleLowerCase('es')) || /^san$/i.test(word);
 
 function properWord(word: string, index: number): string {
   const lower = withNameAccent(word.toLocaleLowerCase('es'));
@@ -240,9 +245,25 @@ function proper(text: string): string {
   return text.split(/\s+/).filter(Boolean).map(properWord).join(' ');
 }
 
-/** Primer nombre y primer apellido: con 3 palabras la 2.ª, con 4 o más la 3.ª. */
-export function nameForVoice(name: string, format: NameFormat): string {
+/**
+ * Primer nombre y primer apellido: con 3 palabras la 2.ª, con 4 o más la 3.ª.
+ * Con los nombres aparte no hay que contar: el apellido es lo que sigue, con
+ * sus partículas ("Ana de la Hoz").
+ */
+export function nameForVoice(
+  name: string,
+  format: NameFormat,
+  firstName?: string | null,
+): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
+  const first = (firstName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (format === 'short' && first.length && words.length > first.length) {
+    const surname = words.slice(first.length);
+    const at = surname.findIndex((word) => !goesOn(word));
+    return [words[0], ...surname.slice(0, at < 0 ? undefined : at + 1)]
+      .map(properWord)
+      .join(' ');
+  }
   const chosen =
     format === 'short' && words.length > 2
       ? [words[0], words.length === 3 ? words[1] : words[2]]
@@ -336,7 +357,7 @@ type Piece = (slot: VoiceInput, voice: VoiceSettings) => string | null;
 const PIECES: Record<VoicePiece, Piece> = {
   patient: (s, v) =>
     s.patientName?.trim()
-      ? nameForVoice(s.patientName, v.nameFormat)
+      ? nameForVoice(s.patientName, v.nameFormat, s.patientFirstName)
       : NAMELESS,
   office: (s, v) => officeSaid(v, s),
   service: (s, v) => {

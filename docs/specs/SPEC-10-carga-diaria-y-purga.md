@@ -259,8 +259,8 @@ se guarda `{ row, reason }`.
     "La fecha escrita no coincide con la del límite."
 28. Las ya anonimizadas (`ANON-…`) se saltan: repetir la purga no cuenta ni
     toca nada. Se hace con **un** `UPDATE` por conjunto en una transacción (en
-    Postgres no hacen falta los bloques de 500 del monolito). `tickets`
-    responde 0 hasta el módulo 6, que agregará sus turnos a la misma purga.
+    Postgres no hacen falta los bloques de 500 del monolito). Los turnos
+    entran en la misma purga desde SPEC-50.
 29. Freno `purge_preview` (GET) y `purge` (POST). Evento
     `CITAS_DATOS_PURGADOS` con `before`, días y cifras. Es manual: nunca
     efecto secundario de la carga.

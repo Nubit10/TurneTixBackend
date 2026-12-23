@@ -12,14 +12,22 @@ import { TicketsModule } from '../tickets/tickets.module';
 import { AppointmentImportsController } from './appointment-imports.controller';
 import { AppointmentImportsService } from './appointment-imports.service';
 import { AppointmentImport } from './entities/appointment-import.entity';
+import { ImportFormat } from './entities/import-format.entity';
 import { ImportCatalogService } from './import-catalog.service';
+import { ImportFormatsController } from './import-formats.controller';
+import { ImportFormatsService } from './import-formats.service';
 
 @Module({
-  controllers: [AppointmentImportsController],
-  providers: [AppointmentImportsService, ImportCatalogService],
+  controllers: [AppointmentImportsController, ImportFormatsController],
+  providers: [
+    AppointmentImportsService,
+    ImportCatalogService,
+    ImportFormatsService,
+  ],
   imports: [
     TypeOrmModule.forFeature([
       AppointmentImport,
+      ImportFormat,
       Appointment,
       Service,
       Office,

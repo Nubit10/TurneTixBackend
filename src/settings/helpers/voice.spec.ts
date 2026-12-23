@@ -103,6 +103,19 @@ describe('voz del llamado (SPEC-22)', () => {
       'María del Carmen López',
     );
     expect(nameForVoice('ANA RUIZ', 'short')).toBe('Ana Ruiz');
+    // SPEC-49: con los nombres aparte no hay que contar palabras.
+    expect(
+      nameForVoice('LAZARO DE JESUS PEREZ GOMEZ', 'short', 'LAZARO DE JESUS'),
+    ).toBe('Lázaro Pérez');
+    expect(nameForVoice('ANA DE LA HOZ PEREZ', 'short', 'ANA')).toBe(
+      'Ana de la Hoz',
+    );
+    expect(nameForVoice('ANA SAN MARTIN PEREZ', 'short', 'ANA')).toBe(
+      'Ana San Martín',
+    );
+    expect(nameForVoice('ANA PEREZ GOMEZ', 'full', 'ANA')).toBe(
+      'Ana Pérez Gómez',
+    );
   });
 
   it('la frase de partida: nombre y consultorio', () => {

@@ -3,29 +3,36 @@ import type { RealtimeEvent } from '../realtime/interfaces/realtime-event';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, EntityTarget, In, Repository } from 'typeorm';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { Appointment } from '../appointments/entities/appointment.entity';
 import { reportProfessionalOf } from '../appointments/helpers/appointment-transitions';
-import { todayIn } from '../appointments/helpers/local-time';
+import { todayIn, wallClockOf } from '../appointments/helpers/local-time';
 import {
   AppointmentOrigin,
   AppointmentStatus,
 } from '../appointments/interfaces/appointment-status';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { UserRole } from '../auth/interfaces/user-role';
 import { Business } from '../businesses/entities/business.entity';
+import { isUniqueViolation } from '../common/helpers/is-unique-violation';
+import { personKey } from '../common/helpers/person-key';
 import { Professional } from '../professionals/entities/professional.entity';
 import { UsualShiftsService } from '../professionals/usual-shifts.service';
 import { HeavyQueriesService } from '../security/heavy-queries.service';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
+import { Ticket } from '../tickets/entities/ticket.entity';
 import { PurgeDto } from './dto/purge.dto';
 import { AppointmentImport } from './entities/appointment-import.entity';
 import { ImportCatalog, ImportCatalogService } from './import-catalog.service';
+import { ImportFormatsService } from './import-formats.service';
+import { FormatUsed, ReportFormat } from './interfaces/import-format';
 import {
   importDetail,
   importResult,
@@ -38,17 +45,28 @@ import {
   decideRow,
   matchRows,
   patientKey,
+  planMoves,
   RowKeys,
   SkipReason,
+  whoOf,
 } from './helpers/load-plan';
 import {
   ANON_MARK,
   ANONYMOUS_NAME,
+  DayCount,
   limitProblem,
+  PurgeSummary,
+  purgeSummary,
   retentionLimit,
 } from './helpers/purge';
-import { readReportFile } from './helpers/report-file';
-import { errorsToStore, ReportRow, RowError } from './helpers/report-row';
+import { NEW_FORMAT, readReportFile } from './helpers/report-file';
+import { SALUD_PLUS } from './helpers/report-format';
+import {
+  errorsToStore,
+  ReportRow,
+  RowError,
+  UnknownFormat,
+} from './helpers/report-row';
 import { Shift } from '../professionals/interfaces/shift';
 
 /** Cuántas citas se aceptan de una vez (monolito: `MAXIMO_FILAS`). */
@@ -62,23 +80,40 @@ const NO_APPOINTMENTS =
   'El archivo no contiene ninguna cita. Verifica que sea el Reporte de citas asignadas.';
 const PAST_DAY =
   'El archivo es de un día que ya pasó. Confirma que quieres cargarlo.';
+const ASK_THE_ADMIN =
+  'Este archivo tiene un formato nuevo. Pide al administrador que lo configure.';
+const ONLY_ADMIN =
+  'Solo el administrador puede configurar un formato de carga.';
 const UNRESOLVED =
   'No se pudo asignar al médico o al servicio. Vuelve a subir el archivo; si se repite, avisa a sistemas.';
 const tooManyRows = (n: number) =>
   `El archivo trae ${n} citas, más de las ${MAX_ROWS} que se cargan de una vez. Súbelo por días.`;
 const CONFIRMATION_MISMATCH = 'La fecha escrita no coincide con la del límite.';
 
+/** Cuántas filas de muestra lleva la vista previa. */
+const PREVIEW_ROWS = 5;
+
 export interface ImportedFile {
   name: string;
   data: Uint8Array;
 }
 
+export interface ImportOptions {
+  confirmPastDays: boolean;
+  /** El formato que acaba de configurar el administrador (SPEC-49). */
+  chosen?: ReportFormat;
+}
+
 export interface ImportSummary {
   importId: string;
+  /** SPEC-49: con qué formato se leyó. */
+  format: FormatUsed;
   dates: string[];
   rowsRead: number;
   created: number;
   updated: number;
+  /** SPEC-49: cambiaron de hora o de día en el archivo. */
+  moved: number;
   skipped: number;
   skippedBy: Record<SkipReason, number>;
   professionals: number;
@@ -90,21 +125,35 @@ export interface ImportSummary {
   similar: ReportAndManual[];
   fixedOfficeKept: FixedOfficeKept[];
   notMoved: string[];
+  /** SPEC-49: médicos sin consultorio, que no podrán llamar. */
+  toConfigure: { id: string; name: string }[];
   shiftsAdjusted: { professional: string; before: Shift; after: Shift }[];
   result: ImportResult;
 }
 
-export interface PurgeSummary {
-  before: string;
-  days: number;
-  appointments: number;
-  /** Los turnos se suman a la purga con el módulo 6. */
-  tickets: number;
+/**
+ * Las filas que todavía llevan datos del paciente. Una cita sin documento
+ * (SPEC-49) lleva el nombre; un turno guarda su copia, venga o no de una cita.
+ */
+const STILL_NAMED = {
+  appointments: `("patientDocument" IS NULL OR "patientDocument" NOT LIKE '${ANON_MARK}%')`,
+  tickets: `("patientName" <> '${ANONYMOUS_NAME}' OR "patientFirstName" IS NOT NULL)`,
+};
+
+/** Lo que se le escribe a una cita guardada. */
+interface Change {
+  id: string;
+  data: Partial<Appointment>;
+  /** Con esto, la cita cambia de hora: cómo estaba al leerla. */
+  from?: Appointment;
+  /** Se ve en la agenda: cuenta en el resumen. */
+  shown: boolean;
 }
 
 interface Applied {
   created: number;
   updated: number;
+  moved: number;
   skippedBy: Record<SkipReason, number>;
   hidden: { keys: Set<string>; professionals: Set<string> };
   errors: RowError[];
@@ -116,8 +165,10 @@ type NewAppointment = Pick<
   Appointment,
   | 'businessId'
   | 'patientDocument'
+  | 'patientKey'
   | 'documentType'
   | 'patientName'
+  | 'patientFirstName'
   | 'professionalId'
   | 'serviceId'
   | 'startsAt'
@@ -130,12 +181,18 @@ type NewAppointment = Pick<
 >;
 
 const keyOfStored = (a: Appointment) =>
-  appointmentKey(
-    a.date,
-    a.patientDocument,
-    reportProfessionalOf(a),
-    a.startsAt,
-  );
+  appointmentKey(a.date, whoOf(a), reportProfessionalOf(a), a.startsAt);
+
+/**
+ * SPEC-49, regla 14: la misma cita vista por el nombre, cuando a uno de los
+ * dos lados le falta el documento. `hasDocument` es el de la cita guardada.
+ */
+const nameKey = (
+  hasDocument: boolean,
+  a: { date: string; patientName: string; startsAt: Date },
+  professionalId: string,
+) =>
+  `${hasDocument}|${appointmentKey(a.date, personKey(a.patientName), professionalId, a.startsAt)}`;
 
 /**
  * Carga diaria del reporte de citas y purga de datos de pacientes (SPEC-10;
@@ -144,6 +201,9 @@ const keyOfStored = (a: Appointment) =>
  * Subir el mismo archivo dos veces es inofensivo; un paciente que ya llegó no
  * se toca; las horas entran tal cual (sin parrilla ni cupo); las citas del día
  * que el archivo ya no trae NO se cancelan, solo se cuentan.
+ *
+ * SPEC-49: el archivo puede ser de otro sistema. Solo Salud Plus trae el
+ * servicio y el consultorio; con los demás manda la ficha del médico.
  */
 @Injectable()
 export class AppointmentImportsService {
@@ -153,6 +213,7 @@ export class AppointmentImportsService {
     @InjectRepository(Appointment)
     private readonly appointmentRepository: Repository<Appointment>,
     private readonly catalogService: ImportCatalogService,
+    private readonly formats: ImportFormatsService,
     private readonly appointmentsService: AppointmentsService,
     private readonly usualShifts: UsualShiftsService,
     private readonly heavyQueries: HeavyQueriesService,
@@ -169,17 +230,20 @@ export class AppointmentImportsService {
   async import(
     user: AuthenticatedUser,
     file: ImportedFile | undefined,
-    confirmPastDays: boolean,
+    options: ImportOptions,
     ip: string | null,
   ): Promise<ImportSummary> {
     const businessId = requireBusiness(user);
-    if (!file) throw new BadRequestException(NO_FILE);
-    if (file.data.length === 0) throw new BadRequestException(EMPTY_FILE);
+    requireFile(file);
+    if (options.chosen && user.role !== UserRole.ADMIN)
+      throw new ForbiddenException(ONLY_ADMIN);
     const summary = await this.heavyQueries.run(
       'import',
       { userId: user.id, ip },
-      () => this.load(user, businessId, file, confirmPastDays),
+      () => this.load(user, businessId, file, options),
     );
+    // Ya cargó con él: la próxima vez entra solo.
+    if (options.chosen) await this.formats.save(user, options.chosen, ip);
     await this.securityEvents.record({
       ...signatureOf(user, ip),
       type: EVENTS.CITAS_IMPORTADAS,
@@ -226,15 +290,79 @@ export class AppointmentImportsService {
     });
   }
 
+  /**
+   * Lo que se leería de ese archivo con ese formato (SPEC-49), para revisarlo
+   * antes de guardarlo. No escribe nada.
+   */
+  async previewImport(
+    user: AuthenticatedUser,
+    file: ImportedFile | undefined,
+    chosen: ReportFormat | undefined,
+    ip: string | null,
+  ) {
+    const businessId = requireBusiness(user);
+    requireFile(file);
+    return this.heavyQueries.run(
+      'import_preview',
+      { userId: user.id, ip },
+      async () => {
+        const timeZone = await this.timeZoneOf(businessId);
+        const read = await this.read(user, businessId, file, timeZone, chosen);
+        // Fila 0: el problema es del archivo, no de una cita.
+        if (read.rows.length === 0 && (read.errors[0]?.row ?? 0) === 0)
+          throw new BadRequestException(
+            read.errors[0]?.reason ?? NO_APPOINTMENTS,
+          );
+        return {
+          format: read.format,
+          valid: read.rows.length,
+          rejected: read.errors.length,
+          dates: read.dates,
+          rows: read.rows.slice(0, PREVIEW_ROWS).map((r) => ({
+            row: r.row,
+            date: r.date,
+            time: wallClockOf(r.startsAt, timeZone).time,
+            patientName: r.patientName,
+            patientDocument: r.patientDocument,
+            professional: r.professional.name,
+          })),
+          errors: read.errors
+            .slice(0, PREVIEW_ROWS)
+            .map(({ row, patient, reason }) =>
+              patient ? { row, patient, reason } : { row, reason },
+            ),
+        };
+      },
+    );
+  }
+
+  /** Lee el archivo con el formato que le toca; uno desconocido, 409. */
+  private async read(
+    user: AuthenticatedUser,
+    businessId: string,
+    file: ImportedFile,
+    timeZone: string,
+    chosen: ReportFormat | undefined,
+  ) {
+    const read = await readReportFile(file.data, timeZone, {
+      chosen,
+      saved: chosen ? [] : await this.formats.ofBusiness(businessId),
+    });
+    if (read.unknown) throw unknownFormat(user, read.unknown);
+    return read;
+  }
+
   private async load(
     user: AuthenticatedUser,
     businessId: string,
     file: ImportedFile,
-    confirmPastDays: boolean,
+    { confirmPastDays, chosen }: ImportOptions,
   ): Promise<ImportSummary> {
     const timeZone = await this.timeZoneOf(businessId);
     const today = todayIn(timeZone);
-    const read = await readReportFile(file.data, timeZone);
+    const read = await this.read(user, businessId, file, timeZone, chosen);
+    // Sin formato solo hay errores: no llega más allá del 400 de abajo.
+    const format = read.format ?? { name: SALUD_PLUS, source: 'builtin' };
 
     if (read.rows.length === 0) {
       // Se registra igual: al día siguiente, el rastro de que se intentó y de
@@ -243,6 +371,7 @@ export class AppointmentImportsService {
         this.importRepository.create({
           businessId,
           fileName: file.name,
+          formatName: read.format?.name ?? null,
           uploadedBy: user.id,
           rowsRead: 0,
           errors: read.errors.length ? errorsToStore(read.errors) : null,
@@ -264,7 +393,12 @@ export class AppointmentImportsService {
         dates: past,
       });
 
-    const catalog = await this.catalogService.ensure(businessId, read.rows);
+    const ownCatalog = format.name === SALUD_PLUS;
+    const catalog = await this.catalogService.ensure(
+      businessId,
+      read.rows,
+      ownCatalog,
+    );
     // Después del catálogo: la carga pudo cambiarle el consultorio al médico.
     // Un archivo de varios días se decide con el primero (lo normal es uno).
     const attending = await this.appointmentsService.attendingIds(
@@ -285,6 +419,7 @@ export class AppointmentImportsService {
       this.importRepository.create({
         businessId,
         fileName: file.name,
+        formatName: format.name,
         uploadedBy: user.id,
         date: read.dates.length === 1 ? read.dates[0] : null,
         rowsRead: read.rows.length,
@@ -295,6 +430,8 @@ export class AppointmentImportsService {
       importId: record.id,
       attending,
       names,
+      today,
+      ownCatalog,
     });
 
     // Después de guardar: la jornada sale de las citas que ya tiene. Solo los
@@ -316,17 +453,20 @@ export class AppointmentImportsService {
     const skipped = Object.values(applied.skippedBy).reduce((a, b) => a + b, 0);
     await this.importRepository.update(record.id, {
       created: applied.created,
-      updated: applied.updated,
+      // La que cambió de hora también es una cita corregida.
+      updated: applied.updated + applied.moved,
       skipped,
       errors: errors.length ? errorsToStore(errors) : null,
     });
 
     const base = {
       importId: record.id,
+      format,
       dates: read.dates,
       rowsRead: read.rows.length,
       created: applied.created,
       updated: applied.updated,
+      moved: applied.moved,
       skipped,
       skippedBy: applied.skippedBy,
       professionals: fileProfessionals.filter((id) => attending.has(id)).length,
@@ -343,6 +483,7 @@ export class AppointmentImportsService {
       similar: catalog.similar,
       fixedOfficeKept: catalog.fixedOfficeKept,
       notMoved: catalog.notMoved,
+      toConfigure: catalog.toConfigure,
       shiftsAdjusted: shifts.adjustments.map((a) => ({
         professional: a.name,
         before: a.before,
@@ -365,6 +506,8 @@ export class AppointmentImportsService {
       importId: string;
       attending: Set<string>;
       names: Map<string, string>;
+      today: string;
+      ownCatalog: boolean;
     },
   ): Promise<Applied> {
     const dates = [...new Set(rows.map((r) => r.date))];
@@ -376,16 +519,26 @@ export class AppointmentImportsService {
     const reassignedByPatient = new Map(
       existing
         .filter((a) => a.reassignedAt !== null)
-        .map((a) => [patientKey(a.date, a.patientDocument, a.startsAt), a]),
+        .map((a) => [patientKey(a.date, whoOf(a), a.startsAt), a]),
+    );
+    const byName = new Map(
+      existing.map((a) => [
+        nameKey(a.patientDocument !== null, a, reportProfessionalOf(a)),
+        a,
+      ]),
     );
     const matched = matchRows(
-      { byProfessional, reassignedByPatient },
+      { byProfessional, reassignedByPatient, byName },
       rows.map((row) => keysOf(row, catalog)),
     );
+    const moves = context.ownCatalog
+      ? new Map<ReportRow, Appointment>()
+      : movesOf(rows, matched, existing, catalog, context.today);
 
     const applied: Applied = {
       created: 0,
       updated: 0,
+      moved: 0,
       skippedBy: { repeatedInFile: 0, unchanged: 0, patientArrived: 0 },
       hidden: { keys: new Set(), professionals: new Set() },
       errors: [],
@@ -393,11 +546,20 @@ export class AppointmentImportsService {
     };
     const visible: NewAppointment[] = [];
     const hidden: NewAppointment[] = [];
-    const changes: { id: string; data: Partial<Appointment> }[] = [];
+    const changes: Change[] = [];
 
+    const given = (value: string | null) =>
+      value === null && !context.ownCatalog ? undefined : value;
     rows.forEach((row, index) => {
       const professionalId = catalog.professionals.get(row.professional.key);
-      const serviceId = catalog.services.get(row.service.key);
+      const moving = moves.get(row);
+      const stored = matched[index] ?? moving;
+      const serviceId = row.service
+        ? catalog.services.get(row.service.key)
+        : // El de la ficha; si la cita la pasaron a otro médico, el que tiene.
+          stored && stored.professionalId !== professionalId
+          ? stored.serviceId
+          : professionalId && catalog.serviceOfProfessional.get(professionalId);
       if (!professionalId || !serviceId) {
         applied.errors.push({
           row: row.row,
@@ -408,23 +570,25 @@ export class AppointmentImportsService {
       }
       const key = appointmentKey(
         row.date,
-        row.patientDocument,
+        whoOf(row),
         professionalId,
         row.startsAt,
       );
       const seen = applied.seen.has(key);
       applied.seen.add(key);
-      const stored = matched[index];
       // Vino en el archivo aunque fuera con otro médico: no es "no incluida".
       if (stored) applied.seen.add(keyOfStored(stored));
 
       const decision = decideRow({
         row: {
           patientName: row.patientName,
-          documentType: row.documentType,
-          procedure: row.procedure,
-          cups: row.cups,
           serviceId,
+          patientDocument: row.patientDocument,
+          patientFirstName: row.patientFirstName,
+          // Salud Plus trae siempre las tres: vacía es que ya no tiene.
+          documentType: given(row.documentType),
+          procedure: given(row.procedure),
+          cups: given(row.cups),
         },
         stored: stored && {
           ...stored,
@@ -444,6 +608,20 @@ export class AppointmentImportsService {
         );
       }
 
+      if (moving) {
+        changes.push({
+          id: moving.id,
+          from: moving,
+          shown,
+          data: {
+            ...(decision.action === 'update' ? forStore(decision.data) : {}),
+            startsAt: row.startsAt,
+            date: row.date,
+            importId: context.importId,
+          },
+        });
+        return;
+      }
       if (decision.action === 'skip') {
         if (shown) applied.skippedBy[decision.reason] += 1;
         return;
@@ -452,8 +630,10 @@ export class AppointmentImportsService {
         (shown ? visible : hidden).push({
           businessId,
           patientDocument: row.patientDocument,
+          patientKey: row.patientDocument ? null : personKey(row.patientName),
           documentType: row.documentType,
           patientName: row.patientName,
+          patientFirstName: row.patientFirstName,
           professionalId,
           serviceId,
           startsAt: row.startsAt,
@@ -468,9 +648,9 @@ export class AppointmentImportsService {
       }
       changes.push({
         id: decision.id,
-        data: { ...decision.data, importId: context.importId },
+        shown,
+        data: { ...forStore(decision.data), importId: context.importId },
       });
-      if (shown) applied.updated += 1;
     });
 
     if (visible.length + hidden.length + changes.length === 0) return applied;
@@ -478,12 +658,13 @@ export class AppointmentImportsService {
     await this.manager.transaction(async (tx) => {
       applied.created = await insertIgnoring(tx, visible);
       await insertIgnoring(tx, hidden);
-      for (const change of changes)
-        await tx.update(
-          Appointment,
-          { id: change.id, businessId },
-          change.data,
-        );
+      for (const change of changes) {
+        const skipped = await applyChange(tx, businessId, change);
+        if (!change.shown) continue;
+        if (skipped) applied.skippedBy[skipped] += 1;
+        else if (change.from) applied.moved += 1;
+        else applied.updated += 1;
+      }
     });
     // Las que el índice único rechazó ya estaban: otra carga las guardó a la vez.
     applied.skippedBy.unchanged += visible.length - applied.created;
@@ -507,6 +688,7 @@ export class AppointmentImportsService {
         id: true,
         date: true,
         patientDocument: true,
+        patientName: true,
         professionalId: true,
         reportProfessionalId: true,
         startsAt: true,
@@ -534,7 +716,10 @@ export class AppointmentImportsService {
     );
   }
 
-  /** Anonimiza nombre y documento de lo anterior a `before`; conserva la fila. */
+  /**
+   * Anonimiza las citas y los turnos anteriores a `before`; conserva las filas.
+   * Todo o nada: con la mitad hecha se creería que ya no quedan nombres.
+   */
   async purge(
     user: AuthenticatedUser,
     dto: PurgeDto,
@@ -550,29 +735,36 @@ export class AppointmentImportsService {
       { userId: user.id, ip },
       () =>
         this.manager.transaction(async (tx) => {
-          const preview = await this.countToPurge(tx, businessId, dto.before);
-          const result = await tx
+          const { days } = await this.countToPurge(tx, businessId, dto.before);
+          const old = { businessId, before: dto.before };
+          const appointments = await tx
             .createQueryBuilder()
             .update(Appointment)
             .set({
               patientName: ANONYMOUS_NAME,
               // El id evita chocar con el índice único del día.
               patientDocument: () => `'${ANON_MARK}' || "id"::text`,
+              patientFirstName: null,
+              patientKey: null,
               documentType: null,
               procedure: null,
               cups: null,
             })
-            .where('"businessId" = :businessId', { businessId })
-            .andWhere('"date" < :before', { before: dto.before })
-            .andWhere('"patientDocument" NOT LIKE :mark', {
-              mark: `${ANON_MARK}%`,
-            })
+            .where('"businessId" = :businessId AND "date" < :before', old)
+            .andWhere(STILL_NAMED.appointments)
+            .execute();
+          const tickets = await tx
+            .createQueryBuilder()
+            .update(Ticket)
+            .set({ patientName: ANONYMOUS_NAME, patientFirstName: null })
+            .where('"businessId" = :businessId AND "date" < :before', old)
+            .andWhere(STILL_NAMED.tickets)
             .execute();
           return {
             before: dto.before,
-            days: preview.days,
-            appointments: result.affected ?? 0,
-            tickets: 0,
+            days,
+            appointments: appointments.affected ?? 0,
+            tickets: tickets.affected ?? 0,
           };
         }),
     );
@@ -586,27 +778,30 @@ export class AppointmentImportsService {
     return summary;
   }
 
-  /** Las ya anonimizadas no cuentan: repetir la purga da 0. */
+  /** Lo ya anonimizado no cuenta: repetir la purga da 0. */
   private async countToPurge(
     manager: EntityManager,
     businessId: string,
     before: string,
   ): Promise<PurgeSummary> {
-    const perDay = await manager
-      .createQueryBuilder(Appointment, 'a')
-      .select('a.date', 'date')
-      .addSelect('COUNT(*)', 'count')
-      .where('a.businessId = :businessId', { businessId })
-      .andWhere('a.date < :before', { before })
-      .andWhere('a.patientDocument NOT LIKE :mark', { mark: `${ANON_MARK}%` })
-      .groupBy('a.date')
-      .getRawMany<{ date: string; count: string }>();
-    return {
+    const perDay = (
+      entity: EntityTarget<Appointment | Ticket>,
+      stillNamed: string,
+    ) =>
+      manager
+        .createQueryBuilder(entity, 'x')
+        .select('x.date', 'date')
+        .addSelect('COUNT(*)::int', 'count')
+        .where('x.businessId = :businessId', { businessId })
+        .andWhere('x.date < :before', { before })
+        .andWhere(stillNamed)
+        .groupBy('x.date')
+        .getRawMany<DayCount>();
+    return purgeSummary(
       before,
-      days: perDay.length,
-      appointments: perDay.reduce((total, d) => total + Number(d.count), 0),
-      tickets: 0,
-    };
+      await perDay(Appointment, STILL_NAMED.appointments),
+      await perDay(Ticket, STILL_NAMED.tickets),
+    );
   }
 
   private async timeZoneOf(businessId: string): Promise<string> {
@@ -622,15 +817,109 @@ export class AppointmentImportsService {
 function keysOf(row: ReportRow, catalog: ImportCatalog): RowKeys {
   const professionalId = catalog.professionals.get(row.professional.key);
   if (!professionalId) return null;
+  const who = whoOf(row);
   return {
-    ofAppointment: appointmentKey(
-      row.date,
-      row.patientDocument,
-      professionalId,
-      row.startsAt,
-    ),
-    ofPatient: patientKey(row.date, row.patientDocument, row.startsAt),
+    ofAppointment: appointmentKey(row.date, who, professionalId, row.startsAt),
+    ofPatient: patientKey(row.date, who, row.startsAt),
+    // La guardada a la que le falta (o le sobra) el documento.
+    ofName: nameKey(row.patientDocument === null, row, professionalId),
   };
+}
+
+/**
+ * SPEC-49, regla 17: las filas nuevas que en realidad son una cita guardada a
+ * otra hora u otro día. Solo de hoy en adelante, y solo citas que nadie tocó a
+ * mano: programadas, de una carga, sin reprogramar ni reasignar.
+ */
+function movesOf(
+  rows: readonly ReportRow[],
+  matched: readonly (Appointment | undefined)[],
+  existing: readonly Appointment[],
+  catalog: ImportCatalog,
+  today: string,
+): Map<ReportRow, Appointment> {
+  const claimed = new Set(matched);
+  const person = (professionalId: string, who: string) =>
+    `${professionalId}|${who}`;
+  const left = existing
+    .filter(
+      (a) =>
+        !claimed.has(a) &&
+        a.status === AppointmentStatus.SCHEDULED &&
+        a.origin === AppointmentOrigin.IMPORT &&
+        a.rescheduleCount === 0 &&
+        a.reassignedAt === null &&
+        a.date >= today,
+    )
+    .map((a) => ({
+      value: a,
+      person: person(reportProfessionalOf(a), whoOf(a)),
+    }));
+  // La misma fila repetida en el archivo cuenta una vez.
+  const fresh = new Map<string, { value: ReportRow; person: string }>();
+  rows.forEach((row, i) => {
+    const professionalId = catalog.professionals.get(row.professional.key);
+    if (matched[i] || !professionalId || row.date < today) return;
+    const of = person(professionalId, whoOf(row));
+    const key = `${of}|${row.startsAt.toISOString()}`;
+    if (!fresh.has(key)) fresh.set(key, { value: row, person: of });
+  });
+  return planMoves(left, [...fresh.values()]);
+}
+
+/**
+ * Escribe un cambio; si no se pudo, dice por qué. Una cita solo se mueve si
+ * sigue como se leyó: su paciente pudo llegar, o alguien reprogramarla,
+ * mientras se cargaba el archivo. Y un hueco ya ocupado (el índice único) deja
+ * esa fila sin aplicar, no tumba la carga entera.
+ */
+async function applyChange(
+  tx: EntityManager,
+  businessId: string,
+  { id, data, from }: Change,
+): Promise<SkipReason | null> {
+  if (!from && !data.patientDocument) {
+    await tx.update(Appointment, { id, businessId }, data);
+    return null;
+  }
+  const asRead = from && {
+    status: AppointmentStatus.SCHEDULED,
+    startsAt: from.startsAt,
+    professionalId: from.professionalId,
+  };
+  try {
+    // Dentro de otra transacción es un punto de guardado.
+    const { affected } = await tx.transaction((point) =>
+      point.update(Appointment, { id, businessId, ...asRead }, data),
+    );
+    return affected ? null : 'patientArrived';
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    return 'unchanged';
+  }
+}
+
+/** Al completar el documento, el nombre deja de ser la clave (SPEC-49). */
+const forStore = (data: Partial<Appointment>): Partial<Appointment> =>
+  data.patientDocument ? { ...data, patientKey: null } : data;
+
+function requireFile(
+  file: ImportedFile | undefined,
+): asserts file is ImportedFile {
+  if (!file) throw new BadRequestException(NO_FILE);
+  if (file.data.length === 0) throw new BadRequestException(EMPTY_FILE);
+}
+
+/** La pregunta de la regla 2: las columnas solo se le dan a quien las puede configurar. */
+function unknownFormat(user: AuthenticatedUser, unknown: UnknownFormat) {
+  const isAdmin = user.role === UserRole.ADMIN;
+  return new ConflictException({
+    statusCode: 409,
+    error: 'Conflict',
+    message: isAdmin ? NEW_FORMAT : ASK_THE_ADMIN,
+    requiresConfirmation: 'unknown-format',
+    ...(isAdmin ? unknown : {}),
+  });
 }
 
 /** Devuelve cuántas entraron: las repetidas las rechaza el índice único del día. */

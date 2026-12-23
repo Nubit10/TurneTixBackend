@@ -8,7 +8,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, MoreThan, Not, Repository } from 'typeorm';
+import { EntityManager, In, Not, Repository } from 'typeorm';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -17,6 +17,7 @@ import { Business } from '../businesses/entities/business.entity';
 import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { isForeignKeyViolation } from '../common/helpers/is-foreign-key-violation';
 import { isUniqueViolation } from '../common/helpers/is-unique-violation';
+import { personKey } from '../common/helpers/person-key';
 import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { OfficeAssignmentsService } from '../office-assignments/office-assignments.service';
@@ -40,6 +41,7 @@ import { CreateAppointmentDto } from './dto/create-appointment.dto';
 import { ListAppointmentsDto } from './dto/list-appointments.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { PAGE_SIZE, ScheduleDto, SchedulePageDto } from './dto/schedule.dto';
+import { SearchAppointmentsDto } from './dto/search-appointments.dto';
 import {
   Appointment,
   APPOINTMENT_OF_DAY,
@@ -85,6 +87,18 @@ export const APPOINTMENT_NOT_FOUND = 'La cita indicada no existe.';
 const ALREADY_ARRIVED = 'Esta cita ya registró la llegada del paciente.';
 const INVALID_DATE = 'Indica una fecha que exista, en formato AAAA-MM-DD.';
 const NO_DOCUMENT = 'Ingresa el documento del paciente.';
+const DOCUMENT_OR_NAME =
+  'Busca por el documento o por el nombre del paciente (uno de los dos).';
+const NAME_TOO_SHORT =
+  'Escribe el nombre o el apellido del paciente (al menos 3 letras).';
+/** Tope al buscar por nombre: con más, hay que escribir otro apellido. */
+const MAX_BY_NAME = 20;
+/**
+ * El nombre guardado como lo compara `personKey`: sin tildes ni mayúsculas. Las
+ * tildes primero: `lower` no toca las mayúsculas con tilde en una base sin
+ * idioma.
+ */
+const PLAIN_NAME = `lower(translate(a."patientName", 'ÁÀÄÂÉÈËÊÍÌÏÎÓÒÖÔÚÙÜÛÑáàäâéèëêíìïîóòöôúùüûñ', 'AAAAEEEEIIIIOOOOUUUUNaaaaeeeeiiiioooouuuun'))`;
 const dayPassed = (date: string) =>
   `El ${date} ya pasó. Elige la fecha de hoy o una posterior.`;
 const slotTaken = (name: string, time: string) =>
@@ -182,6 +196,8 @@ export class AppointmentsService {
 
     const fields = {
       patientName: dto.patientName,
+      // Reactivar una cancelada cambia el nombre: el de antes ya no vale.
+      patientFirstName: null,
       serviceId: professional.serviceId,
       status: AppointmentStatus.SCHEDULED,
       origin: AppointmentOrigin.MANUAL,
@@ -554,29 +570,47 @@ export class AppointmentsService {
   }
 
   /** Admisiones: las de hoy y, aparte, las que vienen (para el que se equivocó de día). */
-  async search(user: AuthenticatedUser, document: string) {
+  async search(user: AuthenticatedUser, by: SearchAppointmentsDto) {
     const scope = await this.scopeOf(user);
-    const wanted = normalizeDocument(document);
-    if (!wanted) return { today: [], upcoming: [] };
+    if (Boolean(by.document) === Boolean(by.name))
+      throw new BadRequestException(DOCUMENT_OR_NAME);
     const today = todayIn(scope.timeZone);
-    const base = { businessId: scope.businessId, patientDocument: wanted };
+    const query = this.appointmentRepository
+      .createQueryBuilder('a')
+      .where('a.businessId = :businessId', { businessId: scope.businessId })
+      .orderBy('a.startsAt', 'ASC')
+      .addOrderBy('a.id', 'ASC');
+    if (by.name) {
+      const words = personKey(by.name).split(' ').filter(Boolean);
+      if (words.join('').length < 3)
+        throw new BadRequestException(NAME_TOO_SHORT);
+      // Sin tildes de los dos lados, y todas las palabras en cualquier orden.
+      words.forEach((word, i) =>
+        query.andWhere(`${PLAIN_NAME} LIKE :word${i}`, {
+          [`word${i}`]: `%${word}%`,
+        }),
+      );
+      query.take(MAX_BY_NAME);
+    } else {
+      const wanted = normalizeDocument(by.document!);
+      if (!wanted) return { today: [], upcoming: [] };
+      query.andWhere('a.patientDocument = :wanted', { wanted });
+    }
     const [ofToday, upcoming] = await Promise.all([
-      this.appointmentRepository.find({
-        where: {
-          ...base,
-          date: today,
-          status: Not(AppointmentStatus.CANCELLED),
-        },
-        order: { startsAt: 'ASC' },
-      }),
-      this.appointmentRepository.find({
-        where: {
-          ...base,
-          date: MoreThan(today),
-          status: AppointmentStatus.SCHEDULED,
-        },
-        order: { startsAt: 'ASC' },
-      }),
+      query
+        .clone()
+        .andWhere('a.date = :today', { today })
+        .andWhere('a.status <> :cancelled', {
+          cancelled: AppointmentStatus.CANCELLED,
+        })
+        .getMany(),
+      query
+        .clone()
+        .andWhere('a.date > :today', { today })
+        .andWhere('a.status = :scheduled', {
+          scheduled: AppointmentStatus.SCHEDULED,
+        })
+        .getMany(),
     ]);
 
     const places = await this.professionalsInPlace(scope.businessId, today, [
@@ -900,9 +934,19 @@ export class AppointmentsService {
         professionalId: target.id,
         startsAt: appointment.startsAt,
       },
-      select: { patientDocument: true, status: true, origin: true },
+      select: {
+        patientDocument: true,
+        patientName: true,
+        status: true,
+        origin: true,
+      },
     });
-    if (there.some((a) => a.patientDocument === appointment.patientDocument))
+    // Sin documento (SPEC-49) la persona es su nombre, como en el índice.
+    const same = (a: Appointment) =>
+      a.patientDocument === appointment.patientDocument &&
+      (a.patientDocument !== null ||
+        personKey(a.patientName) === personKey(appointment.patientName));
+    if (there.some(same))
       throw new BadRequestException(samePatientThere(target.name));
     const manualTaken = there.some(
       (a) =>
