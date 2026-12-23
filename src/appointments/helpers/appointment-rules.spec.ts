@@ -11,6 +11,7 @@ import { whyNotAttending } from './attends';
 import {
   blockForBooking,
   blocksWithPatients,
+  bookableBlocks,
   outsideShiftMessage,
   shiftFromTimes,
   worksInBlock,
@@ -96,6 +97,22 @@ describe('Jornada para agendar (tiempo.ts)', () => {
     expect(outsideShiftMessage('12:30', hours)).toBe(
       'Las 12:30 p. m. están fuera de la jornada. Se agenda de 7:00 a. m. a 12:00 p. m. y de 1:00 p. m. a 5:00 p. m.',
     );
+  });
+
+  it('se agenda en la jornada de su ficha y donde ya tiene pacientes (SPEC-48)', () => {
+    const { MORNING, AFTERNOON, FULL_DAY } = Shift;
+    // De día completo con citas solo en la tarde: también se le da la mañana.
+    expect(bookableBlocks(FULL_DAY, ['14:00'], hours)).toEqual([
+      MORNING,
+      AFTERNOON,
+    ]);
+    // Sin ninguna cita todavía: la de su ficha, no "ninguna".
+    expect(bookableBlocks(MORNING, [], hours)).toEqual([MORNING]);
+    expect(bookableBlocks(MORNING, ['14:00'], hours)).toEqual([
+      MORNING,
+      AFTERNOON,
+    ]);
+    expect(bookableBlocks(AFTERNOON, [], hours)).toEqual([AFTERNOON]);
   });
 
   it('la jornada se deduce de las citas; el almuerzo no cuenta', () => {

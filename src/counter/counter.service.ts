@@ -72,7 +72,7 @@ import {
 } from './helpers/counter-rules';
 
 const SERVICE_NOT_FOUND = 'El servicio indicado no existe.';
-const OFFICE_NOT_FOUND = 'La ventanilla indicada no existe.';
+const OFFICE_NOT_FOUND = 'El punto de atención indicado no existe.';
 
 /** Choques pasajeros de PostgreSQL: serialización, deadlock, candado ocupado. */
 const TRANSIENT = new Set(['40001', '40P01', '55P03']);

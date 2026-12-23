@@ -9,6 +9,7 @@ import { IdentityVerifierService } from '../identity-providers/identity-verifier
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { RevokedSession } from './entities/revoked-session.entity';
+import { UserAdmissionRoom } from './entities/user-admission-room.entity';
 import { UserReferralOffice } from './entities/user-referral-office.entity';
 import { User } from './entities/user.entity';
 import { SessionTokenService } from './session-token.service';
@@ -27,6 +28,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
     TypeOrmModule.forFeature([
       User,
       UserReferralOffice,
+      UserAdmissionRoom,
       RevokedSession,
       Business,
       IdentityProvider,

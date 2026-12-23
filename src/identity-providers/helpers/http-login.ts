@@ -67,7 +67,7 @@ export async function httpLogin(
       throw new Unavailable('La URL tiene que ser https://.');
     if (!(await resolvesToPublic(url.toString(), dev)))
       throw new Unavailable(
-        'La URL resuelve a una dirección interna: DigiTurno no la llama.',
+        'La URL resuelve a una dirección interna: no se puede usar.',
       );
 
     const values = {
@@ -83,7 +83,7 @@ export async function httpLogin(
 
     if (status >= 300 && status < 400)
       throw new Unavailable(
-        `Respondió ${status} (redirección): DigiTurno no sigue redirecciones. Pon la URL final.`,
+        `Respondió ${status} (redirección): Turnetix no sigue redirecciones. Pon la URL final.`,
         status,
       );
     if (status >= 500 || status === 429 || status === 408)

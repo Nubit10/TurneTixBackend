@@ -21,6 +21,14 @@ export class TicketsController {
     private readonly unrecordedCloses: UnrecordedClosesService,
   ) {}
 
+  /** Los turnos de hoy, para "Turnos en curso" (SPEC-45). */
+  @Get('today')
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('tickets')
+  today(@GetUser() user: AuthenticatedUser) {
+    return this.ticketsService.today(user);
+  }
+
   /** Cierres del consultorio sin red que llevan 10 min sin llegar (SPEC-17). */
   @Get('unrecorded-closes')
   @Header('Cache-Control', 'no-store')

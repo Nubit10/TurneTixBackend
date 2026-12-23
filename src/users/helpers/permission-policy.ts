@@ -244,7 +244,7 @@ const isActiveLocalAdmin = (account: TargetAccount) =>
   (account.authSource ?? AuthSource.LOCAL) === AuthSource.LOCAL;
 
 export const LAST_LOCAL_ADMIN =
-  'Es el último administrador que entra con contraseña de DigiTurno: deja otro así antes de cambiarlo.';
+  'Es el último administrador que entra con contraseña de Turnetix: deja otro así antes de cambiarlo.';
 
 /**
  * SPEC-33, regla 1: siempre queda al menos un administrador activo que entra

@@ -96,8 +96,9 @@ export function toDoctorTicket(ticket: Ticket, timeZone: string) {
     status: ticket.status,
     patientName: ticket.patientName,
     appointmentId: ticket.appointmentId,
-    // SPEC-41: se la envió admisiones (sin cita).
-    fromAdmissions: ticket.referredFromId !== null,
+    // SPEC-41: se la envió admisiones sin cita. Con cita es la de su agenda (SPEC-48).
+    fromAdmissions:
+      ticket.referredFromId !== null && ticket.appointmentId === null,
     appointmentTime: ticket.appointmentAt
       ? wallClockOf(ticket.appointmentAt, timeZone).time
       : null,

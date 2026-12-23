@@ -24,6 +24,14 @@ export class ReferDto {
   confirmDuplicate?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'SPEC-48: true = registrar la llegada de su cita de hoy con ese médico, en vez de enviarla sin cita',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Indica si se registra la llegada de su cita.' })
+  withAppointment?: boolean;
+
+  @ApiPropertyOptional({
     description: 'true = enviarla aunque el médico no parezca estar hoy',
   })
   @IsOptional()

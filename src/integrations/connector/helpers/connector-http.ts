@@ -41,7 +41,7 @@ export async function callJson(
     throw new ConnectorFailure('La URL tiene que ser https://.');
   if (!(await resolvesToPublic(url.toString(), dev)))
     throw new ConnectorFailure(
-      'La URL resuelve a una dirección interna: DigiTurno no la llama.',
+      'La URL resuelve a una dirección interna: no se puede usar.',
     );
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CONNECTOR_TIMEOUT_MS);
@@ -67,7 +67,7 @@ export async function callJson(
     if (response.status >= 300 && response.status < 400) {
       void response.body?.cancel().catch(() => undefined);
       throw new ConnectorFailure(
-        `Respondió ${response.status} (redirección): DigiTurno no sigue redirecciones. Pon la URL final.`,
+        `Respondió ${response.status} (redirección): Turnetix no sigue redirecciones. Pon la URL final.`,
         response.status,
       );
     }

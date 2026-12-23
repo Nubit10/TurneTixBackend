@@ -38,6 +38,12 @@ import { CreateServiceDto } from './dto/create-service.dto';
 import { UpdateServiceDto } from './dto/update-service.dto';
 import { QueueMode } from './interfaces/queue-mode';
 import { Service, SERVICE_NAME_UNIQUE } from './entities/service.entity';
+import { Ticket } from '../tickets/entities/ticket.entity';
+import {
+  openOfService,
+  whyNeedsDoctor,
+  whyServiceCannotClose,
+} from '../tickets/helpers/out-of-use';
 
 export const SERVICE_NOT_FOUND = 'El servicio indicado no existe.';
 const nameTaken = (name: string) => `Ya existe un servicio llamado "${name}".`;
@@ -46,12 +52,18 @@ const hasAppointments = (name: string) =>
 const hasAppointmentHistory = (name: string) =>
   `${name} tiene citas en su historial; desactívalo en lugar de borrarlo.`;
 const scheduledWithoutDoctor = (name: string, count: number) =>
-  `${name} tiene ${count} cita(s) agendada(s) que quedarían sin doctor. Atiéndelas o cancélalas antes de pasarlo a ventanilla.`;
+  `${name} tiene ${count} cita(s) agendada(s) que quedarían sin médico. Atiéndelas o cancélalas antes de pasarlo a orden de llegada.`;
 const HAS_PROGRAMS = 'Este servicio no se puede borrar porque tiene programas.';
 const hasProfessionals = (name: string, count: number) =>
   `${name} tiene ${count} profesional(es) asignado(s). Muévelos a otro servicio antes de eliminarlo.`;
 const sharedWithProfessionals = (name: string, count: number) =>
-  `${name} tiene ${count} profesional(es) asignado(s), y un servicio de ventanilla no lleva profesionales. Muévelos a otro servicio antes de cambiar el modo de fila.`;
+  `${name} tiene ${count} profesional(es) asignado(s), y un servicio por orden de llegada no los lleva. Muévelos a otro servicio antes de cambiar cómo atiende.`;
+const hasTickets = (name: string) =>
+  `${name} ya tiene turnos registrados, así que no se puede eliminar. Desactívalo para dejar de usarlo sin perder el historial.`;
+const HAS_DESKS =
+  'Es el servicio de admisiones y tiene ventanillas. Bórralas primero en Admisiones.';
+const HAS_ACTIVE_DESKS =
+  'Es el servicio de admisiones y tiene ventanillas activas. Desactívalas primero en Admisiones.';
 const HAS_SPECIALTIES =
   'Este servicio no se puede borrar porque tiene especialidades.';
 
@@ -124,7 +136,7 @@ export class ServicesService {
       service.queueMode = dto.queueMode;
     }
     if (dto.isActive === false && service.isActive)
-      this.ensureCanBeDeactivated(service);
+      await this.ensureCanBeDeactivated(service);
     if (dto.isActive !== undefined) service.isActive = dto.isActive;
 
     await this.save(service);
@@ -164,6 +176,9 @@ export class ServicesService {
         throw new BadRequestException(hasAppointmentHistory(service.name));
       if (isForeignKeyViolation(error, SPECIALTY_SERVICE_FK))
         throw new BadRequestException(HAS_SPECIALTIES);
+      // Las demás llaves van con SET NULL: la que queda es la de los turnos.
+      if (isForeignKeyViolation(error))
+        throw new BadRequestException(hasTickets(service.name));
       handleDBErrors(error, this.logger);
     }
     await this.record(user, ip, EVENTS.SERVICIO_ELIMINADO, service.name);
@@ -176,13 +191,9 @@ export class ServicesService {
     return service;
   }
 
-  // --- Reglas que completan módulos posteriores (SPEC-04, tabla "Reglas que
-  // se activan con módulos posteriores"). Hoy no hay nada que contar. ---
-
   /**
-   * Médicos, activos o no (SPEC-06), programas y especialidades (SPEC-05) y
-   * citas no canceladas (SPEC-08) y los grupos de TV que lo cubren
-   * (SPEC-21) impiden el borrado.
+   * Médicos, activos o no (SPEC-06), programas y especialidades (SPEC-05),
+   * citas no canceladas (SPEC-08) y turnos (SPEC-46) impiden el borrado.
    */
   private async ensureCanBeDeleted(service: Service): Promise<void> {
     const where = { businessId: service.businessId, serviceId: service.id };
@@ -192,9 +203,7 @@ export class ServicesService {
       service.isAdmissions &&
       (await manager.existsBy(Office, { ...where, roomId: Not(IsNull()) }))
     )
-      throw new BadRequestException(
-        'Es el servicio de admisiones y tiene ventanillas en las salas. Bórralas primero en Salas.',
-      );
+      throw new BadRequestException(HAS_DESKS);
     const professionals = await this.professionalsOf(service);
     if (professionals > 0)
       throw new BadRequestException(
@@ -211,18 +220,30 @@ export class ServicesService {
       })
     )
       throw new BadRequestException(hasAppointments(service.name));
+    if (await manager.existsBy(Ticket, where))
+      throw new BadRequestException(hasTickets(service.name));
   }
 
   /**
    * Hacia SHARED: un servicio de ventanilla no lleva médicos (SPEC-06) ni
-   * citas por atender (SPEC-08). Hacia BY_PROFESSIONAL: turnos sin médico hoy
-   * (módulo 6).
+   * citas por atender (SPEC-08). Hacia BY_PROFESSIONAL: turnos de hoy sin
+   * médico (SPEC-46): solo se llama por médico y nadie los llamaría.
    */
   private async ensureQueueModeCanChange(
     service: Service,
     next: QueueMode,
   ): Promise<void> {
-    if (next !== QueueMode.SHARED) return;
+    if (next !== QueueMode.SHARED) {
+      const open = await openOfService(
+        this.serviceRepository.manager,
+        service.businessId,
+        service.id,
+        true,
+      );
+      const problem = whyNeedsDoctor(service.name, open);
+      if (problem) throw new BadRequestException(problem);
+      return;
+    }
     const professionals = await this.professionalsOf(service);
     if (professionals > 0)
       throw new BadRequestException(
@@ -250,9 +271,25 @@ export class ServicesService {
     });
   }
 
-  /** Pacientes en sala hoy (módulo 6). */
-  private ensureCanBeDeactivated(service: Service): void {
-    void service;
+  /** Con pacientes en la sala hoy, o con ventanillas activas (SPEC-46). */
+  private async ensureCanBeDeactivated(service: Service): Promise<void> {
+    const manager = this.serviceRepository.manager;
+    const { businessId, id: serviceId } = service;
+    if (
+      service.isAdmissions &&
+      (await manager.existsBy(Office, {
+        businessId,
+        serviceId,
+        roomId: Not(IsNull()),
+        isActive: true,
+      }))
+    )
+      throw new BadRequestException(HAS_ACTIVE_DESKS);
+    const problem = whyServiceCannotClose(
+      service.name,
+      await openOfService(manager, businessId, serviceId),
+    );
+    if (problem) throw new BadRequestException(problem);
   }
 
   // ---
@@ -304,6 +341,8 @@ export function toPublicService(service: Service) {
     name: service.name,
     queueMode: service.queueMode,
     isActive: service.isActive,
+    /** SPEC-46: el de las ventanillas; se maneja en Admisiones. */
+    isAdmissions: service.isAdmissions,
     createdAt: service.createdAt,
     updatedAt: service.updatedAt,
   };

@@ -12,7 +12,7 @@ import {
 import { STALE_SCREEN } from '../../tickets/helpers/calls';
 
 const SERVICE = 'Debes indicar el servicio.';
-const COUNTER = 'Debes indicar la ventanilla.';
+const COUNTER = 'Debes indicar el punto de atención.';
 
 /**
  * `POST /walk-in-tickets`. El nombre y el apellido son obligatorios (SPEC-42):

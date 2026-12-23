@@ -106,3 +106,15 @@ export function blocksWithPatients(
 export function worksInBlock(shift: Shift, block: Block): boolean {
   return shift === Shift.FULL_DAY || shift === block;
 }
+
+/** Dónde se le puede dar una cita ese día: las de su ficha y donde ya tiene pacientes. */
+export function bookableBlocks(
+  shift: Shift,
+  times: readonly string[],
+  hours: BusinessHours,
+): Block[] {
+  const busy = blocksWithPatients(times, hours);
+  return ([Shift.MORNING, Shift.AFTERNOON] as Block[]).filter(
+    (block) => worksInBlock(shift, block) || busy.has(block),
+  );
+}

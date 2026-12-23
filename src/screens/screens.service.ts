@@ -91,11 +91,13 @@ const TOO_MANY_SCREENS = `Llegaste al máximo de ${MAX_SCREENS} televisores.`;
 const DRAW_ATTEMPTS = 200;
 export const SCREEN_UNLINKED_CODE = 'screen_unlinked';
 export const DEVICE_NOT_FOUND =
-  'Ese aparato ya no está vinculado. Vuelve a cargar la lista.';
-export const TOO_MANY_DEVICES = `Este televisor ya tiene ${MAX_DEVICES_PER_SCREEN} aparatos. Desvincula uno para agregar otro.`;
-const NOTHING_TO_CHANGE_DEVICE = 'Indica qué quieres cambiar del aparato.';
+  'Ese dispositivo ya no está vinculado. Vuelve a cargar la lista.';
+export const TOO_MANY_DEVICES = `Este televisor ya tiene ${MAX_DEVICES_PER_SCREEN} dispositivos. Desvincula uno para agregar otro.`;
+const DESK_AS_OFFICE =
+  'Uno de los elegidos es de Admisiones: sus ventanillas salen en el televisor al mostrar Admisiones.';
+const NOTHING_TO_CHANGE_DEVICE = 'Indica qué quieres cambiar del dispositivo.';
 const repeatedDeviceName = (name: string) =>
-  `Este televisor ya tiene un aparato llamado "${sanitizeName(name)}".`;
+  `Este televisor ya tiene un dispositivo llamado "${sanitizeName(name)}".`;
 const SCREEN_UNLINKED_MESSAGE =
   'Este televisor no está vinculado. Vincúlalo desde el panel con el código que muestra la pantalla.';
 
@@ -104,7 +106,7 @@ const repeatedScreenName = (name: string) =>
 
 export const SCREEN_RELATIONS = { offices: true, devices: true } as const;
 
-/** Lo que el guard deja en `req.screen`: el aparato y su televisor. */
+/** Lo que el guard deja en `req.screen`: el dispositivo y su televisor. */
 export interface ScreenSession {
   screenId: string;
   deviceId: string;
@@ -413,8 +415,8 @@ export class ScreensService {
       pantallaId: device.screenId,
       aparatoId: id,
       cambio: [
-        ...(dto.name !== undefined ? ['nombre del aparato'] : []),
-        ...(dto.voice !== undefined ? ['voz del aparato'] : []),
+        ...(dto.name !== undefined ? ['nombre del dispositivo'] : []),
+        ...(dto.voice !== undefined ? ['voz del dispositivo'] : []),
       ],
     });
     return { device: screen.devices.find((d) => d.id === id)!, screen };
@@ -478,7 +480,8 @@ export class ScreensService {
       if (name && names.has(nameKeyOf(name)))
         throw new BadRequestException(repeatedDeviceName(name));
       for (let n = existing.length + 1; !name; n += 1)
-        if (!names.has(nameKeyOf(`Aparato ${n}`))) name = `Aparato ${n}`;
+        if (!names.has(nameKeyOf(`Dispositivo ${n}`)))
+          name = `Dispositivo ${n}`;
       return m.save(
         m.create(ScreenDevice, {
           id: token.id,
@@ -627,7 +630,8 @@ export class ScreensService {
       this.filter.choices(businessId, screens),
       this.filter.doctorsToday(businessId),
     ]);
-    const plain = offices.filter((o) => !(o.service?.isAdmissions && o.roomId));
+    // Los de Admisiones no se le ponen a un televisor: no se avisan.
+    const plain = offices.filter((o) => !o.service?.isAdmissions);
     const out = uncoveredOffices(plain, choices.screens, choices.officesByRoom);
     return {
       applies: true,
@@ -879,9 +883,12 @@ export class ScreensService {
       show === ScreenShow.OFFICES && officeIds?.length
         ? await this.dataSource.manager.find(Office, {
             where: { businessId, id: In(officeIds) },
-            select: { id: true },
+            relations: { service: true },
           })
         : [];
+    // SPEC-46: las ventanillas salen con "Admisiones", no como consultorio.
+    if (known.some((o) => o.service?.isAdmissions))
+      throw new BadRequestException(DESK_AS_OFFICE);
     const check = checkShow(show, officeIds, new Set(known.map((o) => o.id)));
     if ('problem' in check) throw new BadRequestException(check.problem);
     return check;

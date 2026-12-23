@@ -50,7 +50,7 @@ describe('Ventanilla (SPEC-28)', () => {
     expect(() =>
       requireCompatibleCounter(caja, { ...v1, serviceId: 's9' }),
     ).toThrow(
-      'Ventanilla 1 no pertenece a Caja. Elige una ventanilla de ese servicio.',
+      'Ventanilla 1 no pertenece a Caja. Elige un punto de atención de ese servicio.',
     );
     expect(() =>
       requireCompatibleCounter(caja, { ...v1, isActive: false }),

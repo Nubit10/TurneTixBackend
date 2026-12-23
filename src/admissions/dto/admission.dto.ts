@@ -32,10 +32,10 @@ export class RegisterAdmissionDto {
   @ApiPropertyOptional({
     format: 'uuid',
     description:
-      'El módulo (sala) al que va. SPEC-41: sin él, el sistema usa el sugerido',
+      'La admisión (sala) a la que va. SPEC-47: obligatoria si la cuenta puede mandar a varias',
   })
   @IsOptional()
-  @IsUUID('all', { message: 'Elige la sala a la que va.' })
+  @IsUUID('all', { message: 'Elige a qué admisión va.' })
   roomId?: string;
 
   @ApiPropertyOptional({
@@ -60,7 +60,7 @@ export class EditAdmissionDto {
 
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
-  @IsUUID('all', { message: 'Elige la sala a la que va.' })
+  @IsUUID('all', { message: 'Elige a qué admisión va.' })
   roomId?: string;
 }
 

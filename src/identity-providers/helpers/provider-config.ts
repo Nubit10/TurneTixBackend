@@ -143,7 +143,7 @@ function headerMap(v: unknown, field: string): Record<string, string> {
     if (FORBIDDEN_HEADERS.has(name.toLowerCase()))
       throw problem(
         `${field}.${name}`,
-        `La cabecera "${name}" la pone DigiTurno.`,
+        `La cabecera "${name}" la pone Turnetix.`,
       );
     if (value === null || value === '') {
       out[name] = '';

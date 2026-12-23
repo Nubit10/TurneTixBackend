@@ -18,7 +18,11 @@ export const ROOM_NOT_FOUND = 'La sala indicada no existe.';
 export const ROOM_WITHOUT_DESKS =
   'Esa sala no tiene ventanillas de admisión activas.';
 export const NO_ROOM_WITH_DESKS =
-  'No hay ningún módulo de admisiones con ventanillas activas.';
+  'No hay ninguna admisión con ventanillas activas.';
+/** SPEC-47, reglas 1 y 2. */
+export const CHOOSE_ADMISSION = 'Elige a qué admisión va.';
+export const NOT_YOUR_ADMISSION =
+  'No puedes mandar personas a esa admisión. Pide al administrador que te la habilite.';
 export const DESK_NOT_FOUND = 'La ventanilla indicada no existe.';
 export const DESK_INACTIVE = 'Esa ventanilla está desactivada.';
 export const OTHER_ROOM =
@@ -38,8 +42,11 @@ export const ROOM_HAS_DESKS =
   'Esta sala tiene ventanillas de admisión. Bórralas o desactívalas primero.';
 export const SERVICE_BY_APPOINTMENT = (name: string) =>
   `Ya existe el servicio "${name}" por cita. Cámbiale el nombre o pásalo a turnos sin cita para usarlo en admisiones.`;
-export const ADMISSIONS_SERVICE_IN_USE =
-  'Es el servicio de admisiones y tiene ventanillas en las salas. Bórralas primero en Salas.';
+/** SPEC-46: la última ventanilla activa de una sala con gente esperando. */
+export const lastDeskWithPeople = (waiting: number) =>
+  waiting === 1
+    ? 'Es la única ventanilla activa y hay 1 persona esperando. Atiéndela primero o activa otra ventanilla.'
+    : `Es la única ventanilla activa y hay ${waiting} personas esperando. Atiéndelas primero o activa otra ventanilla.`;
 export const deskBusyBy = (name: string | null) =>
   name
     ? `Esa ventanilla la está usando ${name}. Elige otra.`
@@ -176,6 +183,18 @@ export function suggestedRoom(
       best = room;
   }
   return best?.id ?? null;
+}
+
+/**
+ * SPEC-47, regla 2: la admisión cuando no se dijo cuál. Solo la sala fija de
+ * la cuenta o la única posible; con varias, `null`: hay que elegir.
+ */
+export function impliedRoom(
+  rooms: readonly { id: string }[],
+  own?: string | null,
+): string | null {
+  if (own && rooms.some((r) => r.id === own)) return own;
+  return rooms.length === 1 ? rooms[0].id : null;
 }
 
 export function waitingMinutes(from: Date, to: Date): number {

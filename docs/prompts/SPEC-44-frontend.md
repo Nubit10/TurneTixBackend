@@ -1,7 +1,6 @@
 # Prompt para el frontend — SPEC-44: persona por ventanilla y televisor que no cambia de tipo
 
-> **Estado del backend:** SPEC-44 está **verificada**, pero la API del túnel aún
-> no la tiene: sale cuando el 3010 pase a la fase 2 de SPEC-42.
+> **Estado del backend:** SPEC-44 está **verificada** y en el 3010 desde el 2026-12-22.
 > El frontend ya la conectó (su SPEC-50). Este archivo queda como contrato.
 
 ---

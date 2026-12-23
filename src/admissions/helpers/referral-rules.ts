@@ -24,6 +24,8 @@ export const WAS_ABSENT =
 export const WAS_CANCELLED = 'El registro de esta persona se anuló.';
 export const DOCTOR_CALLED_HER = (doctor: string | null) =>
   `${doctor ?? 'El médico'} ya llamó a esta persona: no se puede cambiar el envío.`;
+export const APPOINTMENT_GONE = (doctor: string) =>
+  `Su cita con ${doctor} ya no está pendiente: la registraron, la movieron o la cancelaron. Vuelve a enviarla.`;
 export const NEEDS_REGISTER =
   'Tu usuario no puede registrar personas. Pide que te activen "Registrar persona".';
 

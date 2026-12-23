@@ -598,7 +598,7 @@ export class ConnectorService {
       return error.message;
     if (error instanceof Error) {
       this.logger.error(error.stack ?? error.message);
-      return 'DigiTurno tuvo una falla al sincronizar. Revisa el registro del servidor.';
+      return 'El sistema tuvo una falla al sincronizar. Revisa el registro del servidor.';
     }
     return String(error);
   }

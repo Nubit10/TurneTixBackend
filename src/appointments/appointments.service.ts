@@ -61,12 +61,12 @@ import {
   whyNotAttending,
 } from './helpers/attends';
 import {
+  Block,
   blockForBooking,
-  blocksWithPatients,
+  bookableBlocks,
   outsideShiftMessage,
   SHIFT_LABEL,
   shiftFromTimes,
-  worksInBlock,
 } from './helpers/booking-shift';
 import { buildAgenda, pageOf, ScheduleDoctor } from './helpers/schedule';
 import {
@@ -94,7 +94,7 @@ const alreadyBooked = (name: string, time: string) =>
 const otherShift = (name: string, label: string, date: string, time: string) =>
   `${name} atiende en ${label} y el ${date} no tiene pacientes en la otra, así que no se le puede agendar a las ${time}.`;
 const sharedService = (name: string) =>
-  `${name} atiende por ventanilla (orden de llegada), así que no lleva profesionales asignados.`;
+  `${name} atiende por orden de llegada, así que no lleva profesionales asignados.`;
 const slotTakenForMove = (name: string, time: string) =>
   `${name} ya tiene un paciente a las ${time}; no se puede mover allí.`;
 const samePatientThere = (name: string) =>
@@ -522,11 +522,16 @@ export class AppointmentsService {
           name: string;
           office: string | null;
           shift: string;
+          /** SPEC-48: las jornadas en que hoy se le puede dar una cita. */
+          bookable: Block[];
         }[];
       }
     >();
     for (const p of professionals) {
       if (whyNotAttending(placeOf(p))) continue;
+      // Por orden de llegada no lleva citas: agendar o pasarle una daría 400.
+      if (p.service?.queueMode !== QueueMode.BY_PROFESSIONAL) continue;
+      const times = timesOf.get(p.id) ?? [];
       const group = groups.get(p.serviceId) ?? {
         serviceId: p.serviceId,
         service: p.service?.name ?? '',
@@ -536,7 +541,8 @@ export class AppointmentsService {
         id: p.id,
         name: p.name,
         office: p.office?.name ?? null,
-        shift: shiftFromTimes(timesOf.get(p.id) ?? [], settings) ?? p.shift,
+        shift: shiftFromTimes(times, settings) ?? p.shift,
+        bookable: bookableBlocks(p.shift, times, settings),
       });
       groups.set(p.serviceId, group);
     }
@@ -574,9 +580,13 @@ export class AppointmentsService {
     ]);
 
     const places = await this.professionalsInPlace(scope.businessId, today, [
-      ...new Set(ofToday.map((a) => a.professionalId)),
+      ...new Set([...ofToday, ...upcoming].map((a) => a.professionalId)),
     ]);
     const placeById = new Map(places.map((p) => [p.id, p]));
+    const withWhom = (p: Professional | undefined) => ({
+      professionalName: p?.name ?? null,
+      serviceName: p?.service?.name ?? null,
+    });
     const tickets = await this.tickets.currentOf(
       scope.businessId,
       ofToday.map((a) => a.id),
@@ -587,11 +597,17 @@ export class AppointmentsService {
         const ticket = tickets.get(a.id);
         return {
           ...toPublicAppointment(a, scope.timeZone),
+          ...withWhom(p),
+          office: p?.office?.name ?? null,
           cannotAdmitReason: this.whyNot(p, 'admit'),
           ticket: ticket ? toPublicTicket(ticket, scope.timeZone) : null,
         };
       }),
-      upcoming: upcoming.map((a) => toPublicAppointment(a, scope.timeZone)),
+      // Sin consultorio: el de otro día puede cambiar.
+      upcoming: upcoming.map((a) => ({
+        ...toPublicAppointment(a, scope.timeZone),
+        ...withWhom(placeById.get(a.professionalId)),
+      })),
     };
   }
 
@@ -809,10 +825,7 @@ export class AppointmentsService {
     const times = others.map(
       (a) => wallClockOf(a.startsAt, scope.timeZone).time,
     );
-    if (
-      !worksInBlock(professional.shift, block) &&
-      !blocksWithPatients(times, settings).has(block)
-    )
+    if (!bookableBlocks(professional.shift, times, settings).includes(block))
       throw new BadRequestException(
         otherShift(
           professional.name,

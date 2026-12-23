@@ -30,6 +30,9 @@ type Account = Pick<
   Partial<Pick<User, 'authSource' | 'externalUsername'>> & {
     /** SPEC-41: los consultorios a los que envía. */
     referralOfficeIds?: string[];
+    /** SPEC-47: las admisiones de un portero y la ventanilla de una admisionista. */
+    admissionRoomIds?: string[];
+    deskId?: string | null;
   };
 
 export function auditableSnapshot(account: Account) {
@@ -48,6 +51,9 @@ export function auditableSnapshot(account: Account) {
     externalUsername: account.externalUsername ?? null,
     // SPEC-41: a qué consultorios puede enviar personas.
     referralOfficeIds: [...(account.referralOfficeIds ?? [])].sort(),
+    // SPEC-47: a qué admisiones manda el portero y dónde atiende la admisionista.
+    admissionRoomIds: [...(account.admissionRoomIds ?? [])].sort(),
+    deskId: account.deskId ?? null,
   };
 }
 

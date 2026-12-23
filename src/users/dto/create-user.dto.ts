@@ -69,6 +69,32 @@ export class CreateUserDto {
   })
   referralOfficeIds?: string[];
 
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'SPEC-47: admisiones (salas) a las que puede mandar un portero; [] = todas. Con otro rol se ignora',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Las admisiones deben ser una lista.' })
+  @ArrayUnique({ message: 'Hay admisiones repetidas.' })
+  @ArrayMaxSize(100, { message: 'Demasiadas admisiones.' })
+  @IsUUID('all', {
+    each: true,
+    message: 'Una de las admisiones elegidas no es válida.',
+  })
+  admissionRoomIds?: string[];
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description:
+      'SPEC-47: la ventanilla fija de una admisionista; null = la elige al entrar. Con otro rol se ignora',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUUID('all', { message: 'La ventanilla elegida no es válida.' })
+  deskId?: string | null;
+
   @ApiPropertyOptional({ example: 'Admisiones', nullable: true })
   @IsOptional()
   @IsString({ message: 'El área debe ser texto.' })

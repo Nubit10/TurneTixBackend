@@ -43,6 +43,7 @@ import {
   DESK_NUMBER_TAKEN,
   DESK_SEEN_MS,
   deskName,
+  lastDeskWithPeople,
   NOT_A_CLERK,
   ROOM_NOT_FOUND,
   SERVICE_BY_APPOINTMENT,
@@ -75,8 +76,11 @@ export interface RoomAdmissions {
  */
 @Injectable()
 export class DesksService {
-  /** Ventanilla → cuándo se releyó su pantalla (en memoria, SPEC-41). */
-  private readonly seen = new Map<string, number>();
+  /** Ventanilla → quién tiene su pantalla abierta y desde cuándo la vio (en memoria). */
+  private readonly seen = new Map<
+    string,
+    Map<string, { name: string; at: number }>
+  >();
 
   constructor(
     @InjectEntityManager() private readonly manager: EntityManager,
@@ -84,9 +88,31 @@ export class DesksService {
     private readonly securityEvents: SecurityEventsService,
   ) {}
 
-  /** La pantalla de esa ventanilla está abierta ahora (regla 7). */
-  noteSeen(deskId: string) {
-    this.seen.set(deskId, Date.now());
+  /** Esa cuenta tiene abierta la pantalla de esa ventanilla, y ya no otra. */
+  noteSeen(deskId: string, user: { id: string; fullName: string }) {
+    for (const [id, people] of this.seen) {
+      if (id !== deskId) people.delete(user.id);
+      if (people.size === 0) this.seen.delete(id);
+    }
+    const people =
+      this.seen.get(deskId) ?? new Map<string, { name: string; at: number }>();
+    people.set(user.id, { name: user.fullName, at: Date.now() });
+    this.seen.set(deskId, people);
+  }
+
+  /** SPEC-47, regla 4: otra persona con esa ventanilla abierta ahora mismo. */
+  openBy(deskId: string, exceptUserId: string) {
+    const [other] = this.watching(deskId)
+      .filter((p) => p.userId !== exceptUserId)
+      .sort((a, b) => b.at - a.at);
+    return other ? { userId: other.userId, name: other.name } : null;
+  }
+
+  private watching(deskId: string) {
+    const since = Date.now() - DESK_SEEN_MS;
+    return [...(this.seen.get(deskId) ?? [])]
+      .map(([userId, p]) => ({ userId, ...p }))
+      .filter((p) => p.at >= since);
   }
 
   /** El servicio de Admisiones del negocio, o null si aún no hay ventanillas. */
@@ -141,9 +167,7 @@ export class DesksService {
     ]);
     const active = new Set(recent.map((r) => r.officeId));
     const inUse = (id: string) =>
-      busy.has(id) ||
-      active.has(id) ||
-      now - (this.seen.get(id) ?? 0) <= DESK_SEEN_MS;
+      busy.has(id) || active.has(id) || this.watching(id).length > 0;
     const names = await this.userNames([
       ...open.flatMap((t) => (t.calledBy ? [t.calledBy] : [])),
       ...desks.flatMap((d) => (d.assignedUserId ? [d.assignedUserId] : [])),
@@ -247,6 +271,7 @@ export class DesksService {
       if (dto.roomId !== undefined && dto.roomId !== desk.roomId) {
         if (await this.busy(m, desk.id))
           throw new ConflictException(DESK_BUSY_NOW);
+        await this.ensureNotLastWithPeople(m, desk, today);
         desk.roomId = (await this.roomOf(businessId, dto.roomId)).id;
         rooms.add(desk.roomId);
         // SPEC-44: su persona se muda con ella.
@@ -282,6 +307,7 @@ export class DesksService {
       if (dto.isActive === false && desk.isActive) {
         if (await this.busy(m, desk.id))
           throw new ConflictException(DESK_BUSY_NOW);
+        await this.ensureNotLastWithPeople(m, desk, today);
         desk.isActive = false;
       } else if (dto.isActive === true && !desk.isActive) {
         await this.ensureNumberFree(
@@ -292,6 +318,8 @@ export class DesksService {
           desk.id,
         );
         desk.isActive = true;
+        // Con el servicio apagado no la dejaría llamar.
+        await this.ensureAdmissionsService(m, businessId);
       }
       if (dto.userId && !desk.isActive)
         throw new BadRequestException(DESK_INACTIVE);
@@ -320,10 +348,12 @@ export class DesksService {
   async remove(user: AuthenticatedUser, id: string, ip: string | null) {
     const businessId = requireBusiness(user);
     const desk = await this.deskOf(businessId, id);
+    const today = await this.todayOf(businessId);
     const deactivated = await this.manager.transaction(async (m) => {
       await this.lock(m, businessId);
       if (await this.busy(m, desk.id))
         throw new ConflictException(DESK_BUSY_NOW);
+      await this.ensureNotLastWithPeople(m, desk, today);
       if (desk.assignedUserId)
         await m.update(User, { id: desk.assignedUserId }, { roomId: null });
       if (await m.existsBy(Ticket, { officeId: desk.id })) {
@@ -354,6 +384,40 @@ export class DesksService {
       isActive: true,
       roomId: Not(IsNull()),
     });
+  }
+
+  /**
+   * SPEC-47, regla 3: la ventanilla de una admisionista desde su cuenta
+   * (`null` = la elige al entrar), dentro de la transacción que la guarda.
+   * Devuelve las salas que cambiaron, para avisarles con `changed`.
+   */
+  async assignFromAccount(
+    m: EntityManager,
+    businessId: string,
+    userId: string,
+    deskId: string | null,
+  ): Promise<string[]> {
+    await this.lock(m, businessId);
+    const today = await this.todayOf(businessId);
+    const desk = await m.findOneBy(
+      Office,
+      deskId
+        ? {
+            id: deskId,
+            businessId,
+            roomId: Not(IsNull()),
+            service: { isAdmissions: true },
+          }
+        : { businessId, assignedUserId: userId, roomId: Not(IsNull()) },
+    );
+    if (!desk) {
+      if (deskId) throw new BadRequestException(DESK_NOT_FOUND);
+      return [];
+    }
+    if (deskId && !desk.isActive) throw new BadRequestException(DESK_INACTIVE);
+    const left = await this.assign(m, desk, deskId ? userId : null, today);
+    await m.save(desk);
+    return [...new Set([desk.roomId!, ...(left ? [left] : [])])];
   }
 
   /** Regla para borrar una sala: con ventanillas activas, no. */
@@ -390,7 +454,11 @@ export class DesksService {
     businessId: string,
   ): Promise<Service> {
     const current = await this.admissionsService(businessId, m);
-    if (current) return current;
+    if (current) {
+      if (current.isActive) return current;
+      current.isActive = true;
+      return m.save(current);
+    }
     const named = await m.findOneBy(Service, {
       businessId,
       nameKey: normalizedName(ADMISSIONS_SERVICE_NAME),
@@ -527,6 +595,22 @@ export class DesksService {
       isActive: true,
     });
     if (!person) throw new BadRequestException(NOT_A_CLERK);
+    // SPEC-47: atendiendo en otra que ella eligió, la dejaría sin cerrar.
+    const elsewhere = await m.findOne(Ticket, {
+      where: {
+        businessId,
+        date: today,
+        calledBy: userId,
+        officeId: Not(desk.id),
+        status: In(OPEN),
+        office: { service: { isAdmissions: true } },
+      },
+      relations: { office: true },
+    });
+    if (elsewhere)
+      throw new ConflictException(
+        clerkBusyIn(person.fullName, elsewhere.office?.name ?? 'su ventanilla'),
+      );
     const previous = await m.findOneBy(Office, {
       businessId,
       assignedUserId: userId,
@@ -541,6 +625,35 @@ export class DesksService {
     }
     await m.update(User, { id: userId }, { roomId: desk.roomId });
     return previous?.roomId ?? null;
+  }
+
+  /**
+   * SPEC-46, regla 8: sin ventanillas activas nadie llamaría a los que ya
+   * esperan en esa sala.
+   */
+  private async ensureNotLastWithPeople(
+    m: EntityManager,
+    desk: Office,
+    today: string,
+  ) {
+    if (!desk.isActive || !desk.roomId || !desk.serviceId) return;
+    const { businessId, serviceId, roomId } = desk;
+    const another = await m.existsBy(Office, {
+      businessId,
+      serviceId,
+      roomId,
+      isActive: true,
+      id: Not(desk.id),
+    });
+    if (another) return;
+    const waiting = await m.countBy(Ticket, {
+      businessId,
+      serviceId,
+      roomId,
+      date: today,
+      status: TicketStatus.WAITING,
+    });
+    if (waiting > 0) throw new ConflictException(lastDeskWithPeople(waiting));
   }
 
   /** Si hoy tiene a alguien llamado. */
@@ -582,7 +695,7 @@ export class DesksService {
   }
 
   /** Los TV de esas salas repintan; la cartelera y las pantallas, también. */
-  private async changed(businessId: string, roomIds: string[]) {
+  async changed(businessId: string, roomIds: string[]) {
     const screens = await this.manager.find(Screen, {
       where: { businessId, roomId: In(roomIds) },
       select: { id: true },

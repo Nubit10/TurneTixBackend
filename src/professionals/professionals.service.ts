@@ -58,6 +58,11 @@ import { Specialty } from '../specialties/entities/specialty.entity';
 import { CreateProfessionalDto } from './dto/create-professional.dto';
 import { UpdateProfessionalDto } from './dto/update-professional.dto';
 import {
+  openOfDoctors,
+  whyCannotMoveToUnused,
+  whyDoctorCannotClose,
+} from '../tickets/helpers/out-of-use';
+import {
   PROFESSIONAL_PROGRAM_FK,
   ProfessionalProgram,
 } from './entities/professional-program.entity';
@@ -83,7 +88,7 @@ export const PROFESSIONAL_NOT_FOUND = 'El profesional indicado no existe.';
 const nameTaken = (name: string) =>
   `Ya existe un profesional llamado "${name}".`;
 const sharedService = (name: string) =>
-  `${name} atiende por ventanilla (orden de llegada), así que no lleva profesionales asignados.`;
+  `${name} atiende por orden de llegada, así que no lleva profesionales asignados.`;
 const hasAppointments = (name: string, service: string) =>
   `${name} tiene citas programadas en ${service}. Atiéndelas o cancélalas antes de cambiarle el servicio.`;
 const INACTIVE = 'El profesional indicado no existe o está inactivo.';
@@ -288,7 +293,7 @@ export class ProfessionalsService {
         dto.serviceId,
       );
       ensureByProfessional(service);
-      await this.ensureCanChangeService(professional);
+      await this.ensureCanChangeService(professional, service);
       professional.serviceId = service.id;
     }
 
@@ -309,7 +314,7 @@ export class ProfessionalsService {
         businessId,
         nextOfficeId,
       );
-      this.ensureCanMoveToOffice(professional, office);
+      await this.ensureCanMoveToOffice(professional, office);
       // Un médico que queda inactivo no ocupa puerta: se guarda sin preguntar.
       if (dto.isActive ?? professional.isActive)
         swaps = await this.planOfficeMove(
@@ -327,7 +332,7 @@ export class ProfessionalsService {
     professional.officeId = nextOfficeId;
 
     const deactivated = dto.isActive === false && professional.isActive;
-    if (deactivated) this.ensureCanBeDeactivated(professional);
+    if (deactivated) await this.ensureCanBeDeactivated(professional);
     if (dto.isActive !== undefined) professional.isActive = dto.isActive;
 
     await this.save(professional);
@@ -654,12 +659,14 @@ export class ProfessionalsService {
   // se activan con módulos posteriores"). Hoy no hay nada que contar. ---
 
   /**
-   * Citas programadas de hoy en adelante (SPEC-09). Los pacientes sin cerrar
-   * hacia un servicio fuera de uso llegan con el módulo 6.
+   * Citas programadas de hoy en adelante (SPEC-09), o pacientes sin cerrar hoy
+   * hacia un servicio desactivado (SPEC-46).
    */
   private async ensureCanChangeService(
     professional: Professional,
+    next: Service,
   ): Promise<void> {
+    await this.ensureInUse(professional, next.name, next.isActive);
     const today = await this.officeAssignments.today(professional.businessId);
     const pending = await this.dataSource.manager.existsBy(Appointment, {
       businessId: professional.businessId,
@@ -676,13 +683,33 @@ export class ProfessionalsService {
     );
   }
 
-  /** Consultorio fuera de uso con pacientes sin cerrar hoy (módulo 6). */
-  private ensureCanMoveToOffice(
+  /** Consultorio desactivado con pacientes sin cerrar hoy (SPEC-46). */
+  private async ensureCanMoveToOffice(
     professional: Professional,
     office: Office,
-  ): void {
-    void professional;
-    void office;
+  ): Promise<void> {
+    await this.ensureInUse(professional, office.name, office.isActive);
+  }
+
+  private async ensureInUse(
+    professional: Professional,
+    destination: string,
+    inUse: boolean,
+  ): Promise<void> {
+    if (inUse) return;
+    const problem = whyCannotMoveToUnused({
+      who: professional.name,
+      destination,
+      inUse,
+      open: await this.openToday(professional),
+    });
+    if (problem) throw new BadRequestException(problem);
+  }
+
+  private openToday(professional: Professional): Promise<number> {
+    return openOfDoctors(this.dataSource.manager, professional.businessId, [
+      professional.id,
+    ]);
   }
 
   /**
@@ -718,9 +745,15 @@ export class ProfessionalsService {
     return plan.moves.filter((m) => m.professionalId !== professional.id);
   }
 
-  /** Pacientes sin cerrar hoy (módulo 6). */
-  private ensureCanBeDeactivated(professional: Professional): void {
-    void professional;
+  /** Con pacientes sin cerrar hoy, nadie más podría llamarlos (SPEC-46). */
+  private async ensureCanBeDeactivated(
+    professional: Professional,
+  ): Promise<void> {
+    const problem = whyDoctorCannotClose(
+      professional.name,
+      await this.openToday(professional),
+    );
+    if (problem) throw new BadRequestException(problem);
   }
 
   /**

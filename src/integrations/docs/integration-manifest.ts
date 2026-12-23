@@ -164,7 +164,7 @@ export const COMMANDS = [
     scope: 'walk-in:write',
     rest: 'POST /walk-in-tickets',
     description:
-      'Turno de ventanilla sin cita, con el nombre y el apellido de la persona: es como se la llama. Los dos son obligatorios.',
+      'Turno por orden de llegada, sin cita, con el nombre y el apellido de la persona: es como se la llama. Los dos son obligatorios.',
     data: { serviceKey: 'ADM', firstName: 'Ana', lastName: 'Pérez' },
   },
   {
@@ -228,7 +228,7 @@ export const EVENTS_CATALOG = [
   },
   {
     type: 'ticket.created',
-    when: 'Turno nuevo (llegada o ventanilla).',
+    when: 'Turno nuevo (llegada de una cita o por orden de llegada).',
     data: {
       ticket: {
         ...ticket,
@@ -287,7 +287,7 @@ export function integrationManifest(baseUrl: string) {
     swaggerUi: `${baseUrl}/api/v1/integration/docs`,
     websocket: `${baseUrl.replace(/^http/, 'ws')}/api/v1/integration/ws`,
     quickstart: [
-      'El administrador del negocio crea una conexión en DigiTurno (Ajustes → Integraciones) y le entrega la llave dtk_live_… y los secretos.',
+      'El administrador del negocio crea una conexión en DigiTurno (menú Integraciones) y le entrega la llave dtk_live_… y los secretos.',
       'GET /me con Authorization: Bearer <llave> para probarla.',
       'Mande la agenda: PUT /appointments/:externalId por cita, o PUT /appointments/day/:date con el día completo.',
       'Reciba los eventos por webhook (URL HTTPS que valide la firma), por WebSocket, o consultando GET /events?after=.',

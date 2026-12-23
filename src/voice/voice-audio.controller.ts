@@ -32,7 +32,7 @@ export function sendAudio(
 
 const CALL_CACHE = 'private, max-age=600';
 
-const DEVICE_NO_VOICE = 'Este aparato está sin voz.';
+const DEVICE_NO_VOICE = 'Este dispositivo está sin voz.';
 const ADS_ONLY_NO_VOICE =
   'Este televisor es de publicidad: no dice los llamados.';
 

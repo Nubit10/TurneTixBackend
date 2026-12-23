@@ -15,6 +15,6 @@ export class ProfessionalLinkDto {
     description: 'El médico de DigiTurno; null lo desenlaza.',
   })
   @ValidateIf((_, v) => v !== null)
-  @IsUUID('all', { message: 'Elige el médico de DigiTurno.' })
+  @IsUUID('all', { message: 'Elige el médico que corresponde.' })
   professionalId: string | null;
 }

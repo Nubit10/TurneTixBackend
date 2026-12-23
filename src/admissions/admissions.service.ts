@@ -14,6 +14,7 @@ import {
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not, QueryFailedError } from 'typeorm';
 import { todayIn } from '../appointments/helpers/local-time';
+import { UserAdmissionRoom } from '../auth/entities/user-admission-room.entity';
 import { User } from '../auth/entities/user.entity';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -61,14 +62,17 @@ import type {
 import {
   ADMISSION_NOT_FOUND,
   ALREADY_CALLED,
+  CHOOSE_ADMISSION,
   DESK_INACTIVE,
   deskBusyBy,
   deskOfOther,
   FREE_ORDER_ONLY,
+  impliedRoom,
   MINE_LIMIT,
   personNames,
   NO_ROOM_WITH_DESKS,
   NOBODY_WAITING,
+  NOT_YOUR_ADMISSION,
   NOT_YOUR_CALL,
   NOT_YOUR_REGISTRATION,
   OTHER_ROOM,
@@ -135,8 +139,8 @@ export class AdmissionsService {
   // --- Registrar (portero y admisionista) ---
 
   /**
-   * `GET /admissions/rooms`: los módulos (salas con al menos una ventanilla
-   * activa) y a cuál conviene mandar a la próxima persona (SPEC-41).
+   * `GET /admissions/rooms`: las admisiones (salas con al menos una ventanilla
+   * activa) a las que esta cuenta puede mandar, y cuál tiene menos espera.
    */
   async rooms(user: AuthenticatedUser) {
     return this.modules(user, await this.where(user));
@@ -144,7 +148,9 @@ export class AdmissionsService {
 
   private async modules(user: AuthenticatedUser, where: Where) {
     const byRoom = await this.desks.byRoom(where.businessId);
+    const allowed = await this.admissionsOf(user);
     const ids = [...byRoom]
+      .filter(([id]) => !allowed || allowed.has(id))
       .filter(([, r]) => r.desks.some((d) => d.isActive))
       .map(([id]) => id);
     if (ids.length === 0) return [];
@@ -177,23 +183,14 @@ export class AdmissionsService {
     const fullName = `${firstName} ${lastName}`;
     const { room, service } = await this.roomToRegister(
       where,
-      dto.roomId ?? (await this.suggested(user, where)),
+      dto.roomId ?? (await this.impliedRoom(user, where)),
+      user,
     );
 
     const ticket = await this.transaction(async (m) => {
-      // Sin sala elegida, el segundo toque pudo caer en otro módulo: se busca
-      // en todos, de uno en uno.
-      const automatic = !dto.roomId;
-      if (automatic)
-        await this.lock(m, `admissions:register:${where.businessId}`);
       await this.lock(m, `admissions:room:${room.id}`);
       if (!dto.confirmDuplicate)
-        await this.requireNotWaiting(
-          m,
-          where,
-          automatic ? null : room.id,
-          fullName,
-        );
+        await this.requireNotWaiting(m, where, room.id, fullName);
       return this.tickets.createWalkIn(m, {
         businessId: where.businessId,
         date: where.today,
@@ -210,7 +207,6 @@ export class AdmissionsService {
     await this.record(EVENTS.ADMISION_REGISTRADA, user, ip, ticket, {
       ticketId: ticket.id,
       salaId: room.id,
-      ...(dto.roomId ? {} : { salaSugerida: true }),
       ...(dto.confirmDuplicate ? { repetidoConfirmado: true } : {}),
     });
     this.changed(where.businessId, [room.id], service.id);
@@ -253,7 +249,7 @@ export class AdmissionsService {
     const rooms = new Set([before.roomId!]);
     let roomId = before.roomId!;
     if (dto.roomId !== undefined && dto.roomId !== before.roomId) {
-      roomId = (await this.roomToRegister(where, dto.roomId)).room.id;
+      roomId = (await this.roomToRegister(where, dto.roomId, user)).room.id;
       rooms.add(roomId);
     }
     const ticket = await this.transaction(async (m) => {
@@ -352,6 +348,7 @@ export class AdmissionsService {
           name: d.name,
           number: d.number,
           busyBy: d.busyBy,
+          openBy: this.desks.openBy(d.id, user.id),
           mine: d.busyBy?.userId === user.id,
           assignedTo: d.assignedTo,
           assigned: d.assignedTo?.userId === user.id,
@@ -364,7 +361,7 @@ export class AdmissionsService {
   async desk(user: AuthenticatedUser, officeId: string) {
     const where = await this.where(user);
     const desk = await this.usableDesk(where, officeId, user);
-    this.desks.noteSeen(desk.id);
+    this.desks.noteSeen(desk.id, user);
     const room = await this.manager.findOneByOrFail(Room, {
       id: desk.roomId!,
     });
@@ -566,6 +563,7 @@ export class AdmissionsService {
         target,
         userId: user.id,
         confirmDuplicate: dto.confirmDuplicate,
+        withAppointment: dto.withAppointment,
       });
       const wasOpen = OPEN.includes(before.status);
       if (wasOpen)
@@ -650,6 +648,7 @@ export class AdmissionsService {
         target,
         userId: user.id,
         confirmDuplicate: dto.confirmDuplicate,
+        withAppointment: dto.withAppointment,
       });
       return { from, ticket };
     });
@@ -675,18 +674,30 @@ export class AdmissionsService {
 
   // --- Piezas ---
 
-  /** El módulo sugerido para esta cuenta (reglas 7 a 9), o 400 si no hay. */
-  private async suggested(user: AuthenticatedUser, where: Where) {
-    const room = (await this.modules(user, where)).find((r) => r.suggested);
-    if (!room) throw new BadRequestException(NO_ROOM_WITH_DESKS);
-    return room.id;
+  /** SPEC-47, regla 2: sin elegir, solo si no hay duda de cuál es. */
+  private async impliedRoom(user: AuthenticatedUser, where: Where) {
+    const rooms = await this.modules(user, where);
+    if (rooms.length === 0) throw new BadRequestException(NO_ROOM_WITH_DESKS);
+    const id = impliedRoom(rooms, user.roomId);
+    if (!id) throw new BadRequestException(CHOOSE_ADMISSION);
+    return id;
   }
 
-  /** Regla 9 de SPEC-36: ya espera en esa sala (o en cualquiera, con null). */
+  /** SPEC-47, regla 1: las salas a las que puede mandar un portero; null = todas. */
+  private async admissionsOf(user: AuthenticatedUser) {
+    if (user.role !== UserRole.PORTER) return null;
+    const rows = await this.manager.findBy(UserAdmissionRoom, {
+      userId: user.id,
+    });
+    if (rows.length > 0) return new Set(rows.map((r) => r.roomId));
+    return user.roomId ? new Set([user.roomId]) : null;
+  }
+
+  /** Regla 9 de SPEC-36: ya espera en esa sala. */
   private async requireNotWaiting(
     m: EntityManager,
     where: Where,
-    roomId: string | null,
+    roomId: string,
     fullName: string,
   ) {
     const same = await this.sameInRoom(m, where, roomId, fullName);
@@ -833,12 +844,16 @@ export class AdmissionsService {
   private async roomToRegister(
     where: Where,
     roomId: string,
+    user: AuthenticatedUser,
   ): Promise<{ room: Room; service: Service }> {
     const room = await this.manager.findOneBy(Room, {
       id: roomId,
       businessId: where.businessId,
     });
     if (!room) throw new NotFoundException(ROOM_NOT_FOUND);
+    const allowed = await this.admissionsOf(user);
+    if (allowed && !allowed.has(room.id))
+      throw new ForbiddenException(NOT_YOUR_ADMISSION);
     const service = await this.desks.admissionsService(where.businessId);
     const hasDesk =
       service &&
@@ -857,8 +872,7 @@ export class AdmissionsService {
   private async sameInRoom(
     m: EntityManager,
     where: Where,
-    /** `null` = en cualquier sala. */
-    roomId: string | null,
+    roomId: string,
     fullName: string,
   ) {
     const key = personKey(fullName);
@@ -866,7 +880,7 @@ export class AdmissionsService {
       where: {
         businessId: where.businessId,
         date: where.today,
-        roomId: roomId ?? Not(IsNull()),
+        roomId,
         // Esperando, llamada o en atención.
         status: In(IN_ROOM),
       },
@@ -1171,6 +1185,7 @@ export class AdmissionsService {
     return this.record(EVENTS.ADMISION_ENVIADA, user, ip, from, {
       ticketId: from.id,
       turnoMedicoId: ticket.id,
+      ...(ticket.appointmentId ? { citaId: ticket.appointmentId } : {}),
       medicoId: ticket.professionalId,
       consultorioId: officeId,
       ...extra,

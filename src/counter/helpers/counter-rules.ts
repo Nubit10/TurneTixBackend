@@ -24,7 +24,7 @@ export const ADMISSIONS_ELSEWHERE =
   'Admisiones se registra y se llama desde la pantalla de Admisiones.';
 
 export const NOT_YOURS =
-  'Ese turno no lo llamaste tú desde una ventanilla, así que no puedes cerrarlo ni repetirlo.';
+  'Ese turno no lo llamaste tú, así que no puedes cerrarlo ni repetirlo.';
 
 export const NOBODY_WAITING = 'No hay pacientes en espera.';
 
@@ -67,7 +67,7 @@ export function requireCompatibleCounter(
   if (service.isAdmissions) throw new BadRequestException(ADMISSIONS_ELSEWHERE);
   if (!counterFits(service, office))
     throw new BadRequestException(
-      `${office.name} no pertenece a ${service.name}. Elige una ventanilla de ese servicio.`,
+      `${office.name} no pertenece a ${service.name}. Elige un punto de atención de ese servicio.`,
     );
   if (!service.isActive)
     throw new BadRequestException(

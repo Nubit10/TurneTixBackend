@@ -388,14 +388,14 @@ function cleanRequest(v: unknown): ConnectorRequest {
     !HEADER_NAME.test(key)
       ? 'Ese nombre de cabecera no es válido.'
       : FORBIDDEN_HEADERS.has(key.toLowerCase())
-        ? `La cabecera "${key}" la pone DigiTurno.`
+        ? `La cabecera "${key}" la pone Turnetix.`
         : null,
   );
   const variables = stringMap(r.variables, 'request.variables', (key) =>
     !/^[A-Za-z]\w{0,30}$/.test(key)
       ? 'El nombre de la variable va con letras, números y _.'
       : RESERVED_VARIABLES.has(key)
-        ? `"${key}" lo pone DigiTurno.`
+        ? `"${key}" lo pone Turnetix.`
         : null,
   );
   const body =

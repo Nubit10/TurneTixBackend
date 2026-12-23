@@ -3,7 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { Appointment } from '../appointments/entities/appointment.entity';
-import { wallClockOf } from '../appointments/helpers/local-time';
+import { todayIn, wallClockOf } from '../appointments/helpers/local-time';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { requireBusiness } from '../auth/helpers/business-scope';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -22,6 +22,7 @@ import {
   ticketOrder,
 } from './helpers/queue';
 import { closeData } from './helpers/calls';
+import { toTodayRow } from './helpers/today';
 import { IN_ROOM, TicketStatus } from './interfaces/ticket-status';
 import { AppointmentStatus } from '../appointments/interfaces/appointment-status';
 
@@ -64,6 +65,33 @@ export class TicketsService {
   }
 
   /**
+   * Los turnos de hoy por orden de llegada (SPEC-45), sin el documento del
+   * paciente: "Turnos en curso" no lo usa.
+   */
+  async today(user: AuthenticatedUser) {
+    const businessId = requireBusiness(user);
+    const { timeZone } = await this.manager.findOneOrFail(Business, {
+      where: { id: businessId },
+      select: { id: true, timeZone: true },
+    });
+    const tickets = await this.ticketRepository.find({
+      where: { businessId, date: todayIn(timeZone) },
+      select: {
+        id: true,
+        status: true,
+        serviceId: true,
+        professionalId: true,
+        officeId: true,
+        arrivedAt: true,
+        firstCalledAt: true,
+        patientName: true,
+      },
+      order: { arrivedAt: 'ASC', id: 'ASC' },
+    });
+    return tickets.map(toTodayRow);
+  }
+
+  /**
    * El candado de un médico hasta el fin de la transacción: lo comparten sus
    * llegadas y (SPEC-14) sus llamados, para que nunca vayan dos a la vez.
    */
@@ -80,6 +108,10 @@ export class TicketsService {
   async createOnArrival(
     manager: EntityManager,
     appointment: Appointment,
+    /** SPEC-48: la registró una admisionista al enviarla. */
+    fromAdmissions: Partial<
+      Pick<Ticket, 'patientFirstName' | 'registeredBy' | 'referredFromId'>
+    > = {},
   ): Promise<Ticket> {
     const { businessId, date, professionalId } = appointment;
     const waiting = await manager.find(Ticket, {
@@ -110,6 +142,7 @@ export class TicketsService {
         professionalId,
         appointmentAt: appointment.startsAt,
         patientName: appointment.patientName,
+        ...fromAdmissions,
       }),
     );
   }

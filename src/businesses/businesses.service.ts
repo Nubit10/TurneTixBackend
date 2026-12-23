@@ -15,6 +15,9 @@ import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { CreateBusinessDto } from './dto/create-business.dto';
 import { UpdateBusinessDto } from './dto/update-business.dto';
 import { Business } from './entities/business.entity';
+import { BusinessLogo } from '../brand/entities/business-logo.entity';
+import { toBrandLogo } from '../brand/helpers/brand-logo';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @Injectable()
 export class BusinessesService {
@@ -24,6 +27,7 @@ export class BusinessesService {
     @InjectRepository(Business)
     private readonly businessRepository: Repository<Business>,
     private readonly dataSource: DataSource,
+    private readonly realtime: RealtimeService,
   ) {}
 
   findAll() {
@@ -87,11 +91,34 @@ export class BusinessesService {
 
   async update(id: string, dto: UpdateBusinessDto) {
     const business = await this.findOne(id);
+    const previousName = business.name;
     this.businessRepository.merge(business, dto);
+    let saved: Business;
     try {
-      return await this.businessRepository.save(business);
+      saved = await this.businessRepository.save(business);
     } catch (error) {
       handleDBErrors(error, this.logger);
+    }
+    if (saved.name !== previousName) await this.announceName(saved);
+    return saved;
+  }
+
+  /**
+   * SPEC-45: las pantallas abiertas pintan el nombre nuevo. Va después de
+   * guardar: si falla, el nombre ya quedó y sale al recargar.
+   */
+  private async announceName({ id, name }: Business) {
+    try {
+      const logo = await this.dataSource
+        .getRepository(BusinessLogo)
+        .findOneBy({ businessId: id });
+      this.realtime.publish(id, {
+        type: 'brand.changed',
+        name,
+        logo: toBrandLogo(logo),
+      });
+    } catch (error) {
+      this.logger.error('No se pudo avisar el cambio de nombre.', error);
     }
   }
 }

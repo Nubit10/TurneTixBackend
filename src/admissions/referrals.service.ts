@@ -26,6 +26,7 @@ import { IN_ROOM, TicketStatus } from '../tickets/interfaces/ticket-status';
 import { TicketsService } from '../tickets/tickets.service';
 import { personKey } from './helpers/admission-rules';
 import {
+  APPOINTMENT_GONE,
   DOCTOR_CALLED_HER,
   doctorHere,
   NO_DOCTOR_TODAY,
@@ -184,6 +185,7 @@ export class ReferralsService {
       target: Target;
       userId: string;
       confirmDuplicate?: boolean;
+      withAppointment?: boolean;
     },
   ): Promise<{ ticket: Ticket; already: boolean; moved: Ticket | null }> {
     const { day, from, target } = input;
@@ -222,6 +224,17 @@ export class ReferralsService {
           : null;
         throw new ConflictException(DOCTOR_CALLED_HER(doctor?.name ?? null));
       }
+      // SPEC-48, regla 3: donde ese médico todavía no llegó.
+      if (previous.appointmentId)
+        await m.update(
+          Appointment,
+          { id: previous.appointmentId, status: AppointmentStatus.ARRIVED },
+          { status: AppointmentStatus.SCHEDULED },
+        );
+    }
+    if (input.withAppointment) {
+      const ticket = await this.arrive(m, input);
+      return { ticket, already: false, moved: previous };
     }
     if (!input.confirmDuplicate)
       await this.requireNotThere(m, day, target, from.patientName ?? '');
@@ -372,6 +385,62 @@ export class ReferralsService {
     return out;
   }
 
+  /**
+   * SPEC-48: la llegada de su cita con ese médico, con el candado ya tomado.
+   * El turno es el de la cita (su hora y su puesto), enlazado a la admisión.
+   */
+  private async arrive(
+    m: EntityManager,
+    input: { day: Day; from: Ticket; target: Target; userId: string },
+  ): Promise<Ticket> {
+    const { day, from, target } = input;
+    const booked = await this.bookedToday(
+      m,
+      day,
+      target.professional.id,
+      from.patientName ?? '',
+    );
+    const marked =
+      booked &&
+      (await m.update(
+        Appointment,
+        {
+          id: booked.id,
+          status: AppointmentStatus.SCHEDULED,
+          professionalId: booked.professionalId,
+          startsAt: booked.startsAt,
+        },
+        { status: AppointmentStatus.ARRIVED },
+      ));
+    if (!booked || !marked?.affected)
+      throw new ConflictException(APPOINTMENT_GONE(target.professional.name));
+    return this.tickets.createOnArrival(m, booked, {
+      patientFirstName: from.patientFirstName,
+      registeredBy: input.userId,
+      referredFromId: from.id,
+    });
+  }
+
+  /** Su cita de hoy con ese médico, si todavía no ha llegado (la primera). */
+  private async bookedToday(
+    m: EntityManager,
+    day: Day,
+    professionalId: string,
+    fullName: string,
+  ): Promise<Appointment | null> {
+    const key = personKey(fullName);
+    const pending = await m.find(Appointment, {
+      where: {
+        businessId: day.businessId,
+        date: day.today,
+        professionalId,
+        status: AppointmentStatus.SCHEDULED,
+      },
+      order: { startsAt: 'ASC' },
+    });
+    return pending.find((a) => personKey(a.patientName ?? '') === key) ?? null;
+  }
+
   /** La misma persona ya en la fila de ese médico, o con cita hoy sin llegar. */
   private async requireNotThere(
     m: EntityManager,
@@ -394,18 +463,18 @@ export class ReferralsService {
         code: 'already_waiting',
         message: `${there.patientName} ya está en la fila de ${professional.name}. ¿Enviarla otra vez?`,
       });
-    const booked = (
-      await m.find(Appointment, {
-        where: { ...where, status: AppointmentStatus.SCHEDULED },
-      })
-    ).find((a) => personKey(a.patientName ?? '') === key);
+    const booked = await this.bookedToday(m, day, professional.id, fullName);
     if (booked) {
       const { time } = wallClockOf(booked.startsAt, day.timeZone);
       throw new ConflictException({
         statusCode: HttpStatus.CONFLICT,
         code: 'has_appointment',
-        message: `${booked.patientName} tiene cita hoy a las ${time} con ${professional.name}: su llegada se registra en Citas. ¿Enviarla sin cita de todas formas?`,
-        appointment: { id: booked.id, time },
+        message: `${booked.patientName} tiene cita hoy a las ${time} con ${professional.name}. ¿Registrar la llegada de su cita?`,
+        appointment: {
+          id: booked.id,
+          time,
+          professionalName: professional.name,
+        },
       });
     }
   }

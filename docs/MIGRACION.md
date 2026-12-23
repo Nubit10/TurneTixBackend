@@ -43,7 +43,7 @@ Cada uno depende de los anteriores.
 | 10 | **Voz del llamado** (frase, cola de voz, audio generado) | `lib/voz`, `app/api/pantallas/voz/*` | — | SPEC-22 (ajustes y texto del llamado), SPEC-23 (audio con Piper en el servidor) | SPEC-22 ✅ verificada · SPEC-23 ✅ verificada |
 
 Notas del módulo 3: alias de consultorio van con el módulo 5 (los crea la
-carga de citas); unificar consultorios y ocupación de hoy, después del módulo 6.
+carga de citas); ocupación de hoy, después del módulo 6; unificar consultorios, descartado (2026-12-22).
 El **consultorio temporal** (`asignaciones_temporales_consultorio`), el cambio
 definitivo con **cupo** (hasta 2 médicos por puerta y jornada, 409 con
 `onConflict: swap | continue`), `GET /professionals?date=` y las jornadas de hoy

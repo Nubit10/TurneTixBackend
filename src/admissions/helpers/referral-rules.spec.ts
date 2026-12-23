@@ -1,5 +1,9 @@
 import { TicketStatus } from '../../tickets/interfaces/ticket-status';
-import { alternativeDeskName, suggestedRoom } from './admission-rules';
+import {
+  alternativeDeskName,
+  impliedRoom,
+  suggestedRoom,
+} from './admission-rules';
 import {
   CHOOSE_DOCTOR,
   DOCTOR_NOT_THERE,
@@ -92,5 +96,20 @@ describe('a quién se puede enviar (reglas 14 y 15)', () => {
     expect(() => check(TicketStatus.CALLED, '2026-12-20')).toThrow(
       /día anterior/,
     );
+  });
+});
+
+describe('La admisión cuando no se dijo cuál (SPEC-47)', () => {
+  const rooms = [{ id: 'A' }, { id: 'B' }];
+
+  it('con varias, hay que elegir', () => {
+    expect(impliedRoom(rooms)).toBeNull();
+    expect(impliedRoom(rooms, 'otra')).toBeNull();
+    expect(impliedRoom([])).toBeNull();
+  });
+
+  it('la única posible o la sala fija de la cuenta', () => {
+    expect(impliedRoom([{ id: 'A' }])).toBe('A');
+    expect(impliedRoom(rooms, 'B')).toBe('B');
   });
 });

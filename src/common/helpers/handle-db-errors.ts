@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ interface DatabaseError {
  * 23505 = violación de unicidad.
  */
 export function handleDBErrors(error: unknown, logger: Logger): never {
+  // Una regla rechazada dentro de la transacción ya trae su mensaje.
+  if (error instanceof HttpException) throw error;
   const dbError = error as DatabaseError;
 
   if (dbError?.code === '23505') {

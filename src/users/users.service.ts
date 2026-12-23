@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -8,6 +9,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'node:crypto';
 import { EntityManager, In, Not, Repository } from 'typeorm';
+import { UserAdmissionRoom } from '../auth/entities/user-admission-room.entity';
 import { UserReferralOffice } from '../auth/entities/user-referral-office.entity';
 import { User } from '../auth/entities/user.entity';
 import { hashPassword } from '../auth/helpers/passwords';
@@ -26,6 +28,11 @@ import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { QueueMode } from '../services/interfaces/queue-mode';
 import { Room } from '../rooms/entities/room.entity';
+import { DesksService } from '../admissions/desks.service';
+import { clerkBusyIn } from '../admissions/helpers/admission-rules';
+import { Ticket } from '../tickets/entities/ticket.entity';
+import { OPEN } from '../tickets/helpers/calls';
+import { todayOf } from '../tickets/helpers/out-of-use';
 import { PaginationDto } from '../common/dtos/pagination.dto';
 import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { SecurityEventSignature } from '../security/interfaces/security-events';
@@ -57,6 +64,7 @@ export class UsersService {
     private readonly userRepository: Repository<User>,
     private readonly securityEvents: SecurityEventsService,
     private readonly identityVerifier: IdentityVerifierService,
+    private readonly desks: DesksService,
   ) {}
 
   async findAll(businessId: string, { limit = 50, offset = 0 }: PaginationDto) {
@@ -67,20 +75,36 @@ export class UsersService {
       take: limit,
       skip: offset,
     });
-    const offices = await this.referralOfficesOf(users.map((u) => u.id));
-    return users.map((u) => ({
-      ...toPublicUser(u),
-      referralOffices: (offices.get(u.id) ?? []).map(toReferralOffice),
-    }));
+    return this.withPlaces(users);
   }
 
   async findOne(businessId: string, id: string) {
     const user = await this.findInBusiness(businessId, id);
-    const offices = await this.referralOfficesOf([id]);
-    return {
-      ...toPublicUser(user),
-      referralOffices: (offices.get(id) ?? []).map(toReferralOffice),
-    };
+    return (await this.withPlaces([user]))[0];
+  }
+
+  /** Las cuentas con sus consultorios (SPEC-41), sus admisiones y su ventanilla (SPEC-47). */
+  private async withPlaces(users: User[]) {
+    const ids = users.map((u) => u.id);
+    const [offices, rooms, desks] = await Promise.all([
+      this.referralOfficesOf(ids),
+      this.admissionRoomsOf(ids),
+      this.desksOf(ids),
+    ]);
+    return users.map((u) => ({
+      ...toPublicUser(u),
+      referralOffices: (offices.get(u.id) ?? []).map(toReferralOffice),
+      // Un portero de antes de SPEC-47, con sala fija, solo manda a esa.
+      admissionRooms:
+        u.role === UserRole.PORTER
+          ? (rooms.get(u.id) ?? (u.room ? [u.room] : [])).map((r) => ({
+              id: r.id,
+              name: r.name,
+              floor: r.floor,
+            }))
+          : [],
+      desk: desks.get(u.id) ?? null,
+    }));
   }
 
   async create(
@@ -91,7 +115,17 @@ export class UsersService {
     const businessId = this.requireBusiness(actor);
     const sections =
       dto.role === UserRole.ADMIN ? null : (dto.sections ?? null);
-    const roomId = await this.roomFor(businessId, dto.role, dto.roomId);
+    const clerkDesk = dto.role === UserRole.ADMISSIONS ? dto.deskId : undefined;
+    const admissionRoomIds = await this.admissionRoomsFor(
+      businessId,
+      dto.role,
+      dto.admissionRoomIds,
+    );
+    // Con lista (portero) o ventanilla (admisionista), la sala fija no va.
+    const roomId =
+      clerkDesk || admissionRoomIds
+        ? null
+        : await this.roomFor(businessId, dto.role, dto.roomId);
     const referralOfficeIds = await this.referralsFor(
       businessId,
       dto.role,
@@ -117,6 +151,7 @@ export class UsersService {
     if (!external && dto.password === undefined)
       throw new BadRequestException('La contraseña es obligatoria.');
 
+    let changedRooms: string[] = [];
     try {
       const user = this.userRepository.create({
         businessId,
@@ -136,9 +171,26 @@ export class UsersService {
       await this.userRepository.manager.transaction(async (m) => {
         await m.save(user);
         await this.writeReferrals(m, user.id, referralOfficeIds);
+        await this.writeAdmissionRooms(m, user.id, admissionRoomIds ?? []);
+        if (clerkDesk)
+          changedRooms = await this.desks.assignFromAccount(
+            m,
+            businessId,
+            user.id,
+            clerkDesk,
+          );
       });
+      if (changedRooms.length)
+        await this.desks.changed(businessId, changedRooms);
       await this.securityEvents.recordMany(
-        [creationNote({ ...user, referralOfficeIds })],
+        [
+          creationNote({
+            ...user,
+            referralOfficeIds,
+            admissionRoomIds: admissionRoomIds ?? [],
+            deskId: clerkDesk ?? null,
+          }),
+        ],
         signature,
       );
       return this.findOne(businessId, user.id);
@@ -214,7 +266,7 @@ export class UsersService {
       resultingSource === AuthSource.LOCAL;
     if (toLocal && dto.password === undefined)
       throw new BadRequestException(
-        'Para que entre con contraseña de DigiTurno, escribe una contraseña.',
+        'Para que entre con contraseña de Turnetix, escribe una contraseña.',
       );
 
     // SPEC-41: con otro rol se quedan vacíos; sin mandarlos, los que tenía.
@@ -230,7 +282,34 @@ export class UsersService {
             dto.referralOfficeIds,
           );
 
-    const before = { ...target, referralOfficeIds: hadReferrals };
+    // SPEC-47: las admisiones del portero y la ventanilla de la admisionista.
+    const hadRooms = (
+      (await this.admissionRoomsOf([target.id])).get(target.id) ?? []
+    ).map((r) => r.id);
+    const givenRooms = await this.admissionRoomsFor(
+      businessId,
+      resultingRole,
+      dto.admissionRoomIds,
+    );
+    const admissionRoomIds =
+      resultingRole !== UserRole.PORTER
+        ? []
+        : (givenRooms ?? (dto.roomId === undefined ? hadRooms : []));
+    const hadDesk = (await this.desksOf([target.id])).get(target.id)?.id;
+    const isClerk = resultingRole === UserRole.ADMISSIONS;
+    const staysActive = dto.isActive ?? target.isActive;
+    if (isClerk && dto.deskId && !staysActive)
+      throw new BadRequestException(
+        'Activa la cuenta antes de darle una ventanilla.',
+      );
+    const clerkDesk = isClerk && staysActive ? dto.deskId : undefined;
+
+    const before = {
+      ...target,
+      referralOfficeIds: hadReferrals,
+      admissionRoomIds: hadRooms,
+      deskId: hadDesk ?? null,
+    };
     const passwordChanged = dto.password !== undefined;
 
     if (dto.fullName !== undefined) target.fullName = dto.fullName;
@@ -240,11 +319,13 @@ export class UsersService {
     if (sections !== undefined) target.sections = sections;
     if (target.role === UserRole.PORTER) target.sections = null;
     // SPEC-36: la sala, solo de admisionista y portero; al administrador se le quita.
-    if (target.role === UserRole.ADMIN) target.roomId = null;
-    else if (dto.roomId !== undefined)
+    // SPEC-47: con lista de admisiones no lleva sala; con ventanilla, la de ella.
+    if (target.role === UserRole.ADMIN || givenRooms) target.roomId = null;
+    else if (dto.roomId !== undefined && !clerkDesk)
       target.roomId = await this.roomFor(businessId, target.role, dto.roomId);
     delete target.room;
     if (dto.isActive !== undefined) target.isActive = dto.isActive;
+    await this.ensureNotAttending(before, target);
     target.authSource = resultingSource;
     if (resultingSource === AuthSource.LOCAL) target.externalUsername = null;
     else if (dto.externalUsername !== undefined)
@@ -260,17 +341,47 @@ export class UsersService {
       target.credentialsVersion++;
     }
 
+    let changedRooms: string[] = [];
     try {
       await this.userRepository.manager.transaction(async (m) => {
         await m.save(target);
         await this.writeReferrals(m, target.id, referralOfficeIds);
-        await this.releaseDesk(m, target);
+        await this.writeAdmissionRooms(m, target.id, admissionRoomIds);
+        if (clerkDesk !== undefined) {
+          changedRooms = await this.desks.assignFromAccount(
+            m,
+            businessId,
+            target.id,
+            clerkDesk,
+          );
+          // Soltarla quita la sala: queda la que se eligió, si se eligió una.
+          if (!clerkDesk && dto.roomId !== undefined)
+            await m.update(
+              User,
+              { id: target.id },
+              { roomId: target.roomId ?? null },
+            );
+        }
+        if (!clerkDesk) await this.releaseDesk(m, target);
       });
+      if (changedRooms.length)
+        await this.desks.changed(businessId, changedRooms);
+      const saved = await this.findOne(businessId, target.id);
       await this.securityEvents.recordMany(
-        editNotes(before, { ...target, referralOfficeIds }, passwordChanged),
+        editNotes(
+          before,
+          {
+            ...target,
+            roomId: saved.roomId,
+            referralOfficeIds,
+            admissionRoomIds,
+            deskId: saved.desk?.id ?? null,
+          },
+          passwordChanged,
+        ),
         signature,
       );
-      return this.findOne(businessId, target.id);
+      return saved;
     } catch (error) {
       handleDBErrors(error, this.logger);
     }
@@ -316,7 +427,7 @@ export class UsersService {
       );
     if (dto.password !== undefined)
       throw new BadRequestException(
-        `Esta cuenta entra con ${provider.displayName}: no lleva contraseña de DigiTurno.`,
+        `Esta cuenta entra con ${provider.displayName}: no lleva contraseña de Turnetix.`,
       );
   }
 
@@ -362,6 +473,66 @@ export class UsersService {
     return offices.map((o) => o.id);
   }
 
+  /** Portero → las admisiones a las que puede mandar (SPEC-47), en orden. */
+  private async admissionRoomsOf(userIds: string[]) {
+    const out = new Map<string, Room[]>();
+    if (userIds.length === 0) return out;
+    const rows = await this.userRepository.manager.find(UserAdmissionRoom, {
+      where: { userId: In(userIds) },
+      relations: { room: true },
+      order: { room: { position: 'ASC', createdAt: 'ASC' } },
+    });
+    for (const r of rows)
+      out.set(r.userId, [...(out.get(r.userId) ?? []), r.room!]);
+    return out;
+  }
+
+  /** Admisionista → la ventanilla activa que tiene asignada (SPEC-44). */
+  private async desksOf(userIds: string[]) {
+    if (userIds.length === 0) return new Map<string, DeskOfUser>();
+    const desks = await this.userRepository.manager.find(Office, {
+      where: { assignedUserId: In(userIds), isActive: true },
+    });
+    return new Map(
+      desks.map((d) => [
+        d.assignedUserId!,
+        { id: d.id, name: d.name, number: d.number ?? null },
+      ]),
+    );
+  }
+
+  /** SPEC-47, regla 1: salas de ESTE negocio; sin mandarla o con otro rol, null. */
+  private async admissionRoomsFor(
+    businessId: string,
+    role: UserRole,
+    roomIds: string[] | null | undefined,
+  ): Promise<string[] | null> {
+    if (role !== UserRole.PORTER || !roomIds) return null;
+    if (roomIds.length === 0) return [];
+    const found = await this.userRepository.manager.countBy(Room, {
+      businessId,
+      id: In(roomIds),
+    });
+    if (found !== roomIds.length)
+      throw new BadRequestException(
+        'Una de las admisiones elegidas no existe. Recarga la página.',
+      );
+    return roomIds;
+  }
+
+  private async writeAdmissionRooms(
+    m: EntityManager,
+    userId: string,
+    roomIds: string[],
+  ) {
+    await m.delete(UserAdmissionRoom, { userId });
+    if (roomIds.length)
+      await m.insert(
+        UserAdmissionRoom,
+        roomIds.map((roomId) => ({ userId, roomId })),
+      );
+  }
+
   /** Los reemplaza, dentro de la transacción de quien guarda la cuenta. */
   private async writeReferrals(
     m: EntityManager,
@@ -389,6 +560,33 @@ export class UsersService {
         ...(keeps && user.roomId ? { roomId: Not(user.roomId) } : {}),
       },
       { assignedUserId: null },
+    );
+  }
+
+  /**
+   * SPEC-46, regla 9: con una persona llamada no se le quita la ventanilla,
+   * igual que en Admisiones.
+   */
+  private async ensureNotAttending(
+    before: Pick<User, 'id' | 'businessId' | 'fullName' | 'role' | 'roomId'>,
+    after: User,
+  ) {
+    if (before.role !== UserRole.ADMISSIONS || !before.businessId) return;
+    const stops = !after.isActive || after.role !== UserRole.ADMISSIONS;
+    if (!stops && after.roomId === before.roomId) return;
+    const m = this.userRepository.manager;
+    const ticket = await m.findOne(Ticket, {
+      where: {
+        businessId: before.businessId,
+        date: await todayOf(m, before.businessId),
+        calledBy: before.id,
+        status: In([...OPEN]),
+      },
+      relations: { office: true },
+    });
+    if (!ticket || (!stops && after.roomId === ticket.roomId)) return;
+    throw new ConflictException(
+      clerkBusyIn(before.fullName, ticket.office?.name ?? 'su ventanilla'),
     );
   }
 
@@ -459,6 +657,12 @@ export class UsersService {
       ? new ForbiddenException(rejection.reason)
       : new BadRequestException(rejection.reason);
   }
+}
+
+export interface DeskOfUser {
+  id: string;
+  name: string;
+  number: number | null;
 }
 
 const toReferralOffice = (o: Office) => ({

@@ -18,6 +18,8 @@ import { BusinessLogo } from './entities/business-logo.entity';
 import { BrandLogo, logoName, toBrandLogo } from './helpers/brand-logo';
 
 export interface BrandStatus {
+  /** El nombre del negocio (SPEC-45): lo pinta el televisor. */
+  name: string;
   /** Hay claves de Cloudinary: se puede subir. */
   configured: boolean;
   logo: BrandLogo | null;
@@ -27,7 +29,7 @@ const NO_FILE = 'Elige la imagen del logo.';
 const NOT_AN_IMAGE = 'Sube el logo en PNG, JPG o WEBP.';
 const NO_LOGO = 'Ese negocio no tiene logo.';
 
-/** El logo de cada negocio (SPEC-24). La imagen, en Cloudinary. */
+/** El nombre y el logo de cada negocio (SPEC-24 y 45). La imagen, en Cloudinary. */
 @Injectable()
 export class BrandService {
   constructor(
@@ -41,8 +43,10 @@ export class BrandService {
   ) {}
 
   async status(businessId: string): Promise<BrandStatus> {
+    const name = await this.nameOf(businessId);
     const logo = await this.logoRepository.findOneBy({ businessId });
     return {
+      name,
       configured: this.cloudinary.configured(),
       logo: toBrandLogo(logo),
     };
@@ -83,8 +87,8 @@ export class BrandService {
     );
     if (previous && previous.publicId !== uploaded.publicId)
       await this.cloudinary.destroyImage(previous.publicId);
-    await this.announce(user, ip, 'subido', logo);
-    return { configured: true, logo };
+    await this.announce(user, ip, 'subido', business.name, logo);
+    return { name: business.name, configured: true, logo };
   }
 
   /** Quita el logo: vuelve el de fábrica. Si Cloudinary falla, queda en el log. */
@@ -93,14 +97,15 @@ export class BrandService {
     ip: string | null,
   ): Promise<BrandStatus> {
     const businessId = requireBusiness(user);
+    const name = await this.nameOf(businessId);
     const current = await this.logoRepository.findOneBy({ businessId });
     if (current) {
       await this.logoRepository.delete({ businessId });
       if (this.cloudinary.configured())
         await this.cloudinary.destroyImage(current.publicId);
-      await this.announce(user, ip, 'quitado', null);
+      await this.announce(user, ip, 'quitado', name, null);
     }
-    return { configured: this.cloudinary.configured(), logo: null };
+    return { name, configured: this.cloudinary.configured(), logo: null };
   }
 
   /**
@@ -122,14 +127,23 @@ export class BrandService {
     return logo.url;
   }
 
+  private async nameOf(businessId: string): Promise<string> {
+    const { name } = await this.businessRepository.findOneOrFail({
+      where: { id: businessId },
+      select: { id: true, name: true },
+    });
+    return name;
+  }
+
   private async announce(
     user: AuthenticatedUser,
     ip: string | null,
     change: 'subido' | 'quitado',
+    name: string,
     logo: BrandLogo | null,
   ) {
     const businessId = requireBusiness(user);
-    this.realtime.publish(businessId, { type: 'brand.changed', logo });
+    this.realtime.publish(businessId, { type: 'brand.changed', name, logo });
     await this.securityEvents.record({
       ...signatureOf(user, ip),
       type: EVENTS.CONFIGURACION_ACTUALIZADA,

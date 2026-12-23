@@ -351,7 +351,7 @@ export class IntegrationApiController {
   @IDEMPOTENCY
   @ApiBody({ type: WalkInDto })
   @ApiOperation({
-    summary: '13 · Turno de ventanilla',
+    summary: '13 · Turno por orden de llegada',
     description:
       'Sin cita, en la fila compartida del servicio. Permiso walk-in:write.',
   })

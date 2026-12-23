@@ -16,7 +16,7 @@ export const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
   'appointments:write':
     'Crear, actualizar, mover y cancelar citas; reemplazar la agenda de un día.',
   'arrivals:write': 'Registrar la llegada del paciente (crea su turno).',
-  'walk-in:write': 'Sacar turnos de ventanilla (sin cita).',
+  'walk-in:write': 'Sacar turnos por orden de llegada (sin cita).',
   'catalog:read':
     'Leer servicios, profesionales y consultorios con sus claves externas.',
   'catalog:write':

@@ -56,12 +56,25 @@ con el usuario y la contraseña de su sistema) **verificada**:
 verificador registrados en `AuthModule`), `users.authSource` LOCAL/EXTERNAL
 y `externalUsername`, 503 en el login si el otro sistema no responde,
 siempre un admin local; prompt `docs/prompts/SPEC-33-frontend.md`. Falta
-probarlo contra el login real de Salud Plus. **No hay specs aprobadas
-pendientes**. **Pendiente (lo dejó el dueño para después, 2026-12-22): pasar el 3010 y la
-base local a la versión nueva; pasos en `docs/PASAR-A-LA-FASE-2.md`.** **SPEC-44** (persona por ventanilla y televisor que no cambia de tipo)
+probarlo contra el login real de Salud Plus. **El túnel ya no es requisito para probar** (el dueño, 2026-12-22): los dos repos están
+en este equipo; solo sirve cuando el compañero del frontend prueba desde su PC. **No hay specs aprobadas
+pendientes**; **SPEC-45** (nombre del negocio en el televisor y «Turnos en curso»
+sin el permiso de Reportes) **verificada**: `name` en `/brand`, `/screens/brand` y
+`brand.changed` (también al renombrar el negocio), `GET /tickets/today`; prompt `docs/prompts/SPEC-45-frontend.md`. **SPEC-46** (flujos que se
+contradicen: no se desactiva nada con pacientes en la sala, las ventanillas solo se
+cambian en Admisiones; `isDesk` e `isAdmissions`) **verificada**; prompt
+`docs/prompts/SPEC-46-frontend.md`. **SPEC-47** (el portero elige la admisión entre las
+suyas; ventanilla fija o elegida al entrar) **verificada**; fuera de dev, antes de
+desplegar, `scripts/sql/spec47-admisiones-del-portero.sql`; prompt
+`docs/prompts/SPEC-47-frontend.md`. **SPEC-48** (Admisiones registra la llegada de la cita
+al enviar al médico, `withAppointment`; `bookable` por médico; médico y consultorio al
+buscar por documento) **verificada**; prompt `docs/prompts/SPEC-48-frontend.md`.
+Unificar consultorios y red del hospital, descartadas (el dueño, 2026-12-22). **Hecho (2026-12-22): la API del 3010 y la base local ya
+están en la versión nueva** (fase 2 de SPEC-42, SPEC-44 y SPEC-45); copia y vuelta
+atrás en `docs/PASAR-A-LA-FASE-2.md`. **SPEC-44** (persona por ventanilla y televisor que no cambia de tipo)
 **verificada**: `offices.assignedUserId`, `userId` en `/rooms/:id/desks` y `/desks/:id`,
 `assignedTo`; `PATCH /screens/:id` no agrega consultorios ni admisiones a un TV que
-no los tiene; **el 3010 aún no la tiene** (sale con la fase 2 de SPEC-42); prompt
+no los tiene; prompt
 `docs/prompts/SPEC-44-frontend.md`. **SPEC-43** (nombre del consultorio en la pantalla) **verificada**:
 `offices.screenName` es lo que ve y oye el paciente (cartelera, comprobante,
 voz) en lugar del número; `officeOnScreen()` para el paciente,
@@ -71,14 +84,11 @@ voz) en lugar del número; `officeOnScreen()` para el paciente,
 `scripts/sql/spec43-nombre-en-pantalla.sql`. v2: la carga reconoce también por
 su nombre un consultorio creado a mano (`manualOfficeNamed`). El **frontend está en
 `D:\MVPs\DigiTurno\TurneTiFrontend`** y ya funciona contra la fase 2 (probado en local, no por el túnel). **SPEC-42** (sin códigos, números de turno ni prefijos: siempre el
-nombre) **en curso**: **fases 1 y 2 verificadas**, pero **el código del repo es
-la fase 2 y la API del 3010 corre la fase 1** (`dist` viejo, base sin tocar) hasta
-que el dueño confirme que el frontend probó por el túnel. **No recompilar ni
-arrancar la API antes de esa confirmación:** en dev, el código nuevo borra
-`tickets.code/number/queueRef` y `services.prefix/prefixAuto`. Pasos al
-confirmar: parar la API, `pg_dump` (ya hay una copia en
-`D:\MVPs\DigiTurno\respaldos\`), `scripts/sql/spec42-fase2.sql`, `scripts/sql/spec44-persona-por-ventanilla.sql`, compilar y arrancar;
-fuera de dev, antes, `scripts/sql/spec42-usos-viejos.sql`. La fase 2 quita `code`,
+nombre) **en curso**: **fases 1 y 2 verificadas**, y la base local y el
+3010 ya en la fase 2 (2026-12-22). Fuera de dev, en orden: contar con
+`scripts/sql/spec42-usos-viejos.sql`, parar la API, `pg_dump`,
+`scripts/sql/spec42-fase2.sql`, `scripts/sql/spec44-persona-por-ventanilla.sql`,
+compilar y arrancar. La fase 2 quita `code`,
 `number`, `label`, `nextCode` y `prefix`, exige nombre y apellido, corrige al leer
 la columna y la pieza `code` guardadas, y agrega `POST /appointments/schedule/search`
 y `/schedule/:professionalId/search`. Después del 2026-12-28: `businessCode`,
@@ -108,7 +118,7 @@ credenciales reales (el dueño las pone en el formulario). OpenAPI de Salud Plus
 `nextNumber` en el TV y `ticket.called`, ventanilla con `firstName`/`lastName`
 obligatorios, pieza de voz `number`; prompt `docs/prompts/SPEC-39-frontend.md`.
 Fuera de dev, correr `scripts/sql/spec39-numeros.sql` al desplegar.
-La API del 3010 corre con el código hasta SPEC-43 y SPEC-42 fase 1, con túnel de ngrok (levantados el 2026-12-21 con `node dist/main` y `ngrok http 3010`).
+La API del 3010 corre con el código hasta SPEC-48 (arrancada el 2026-12-22 con `node dist/main`, sin túnel).
 SPEC-34 (conector que entra al sistema del negocio y trae la agenda)
 **verificada** (D2 solo agenda, D3 uno por negocio): `src/integrations/connector`,
 `/integration-connector` (GET/PUT/DELETE, `test`, `sync`), ciclo cada minuto,
@@ -224,46 +234,51 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-39](docs/specs/SPEC-39-turnos-con-nombre-y-numero-de-orden.md) | Turnos con el nombre de la persona y un número de orden simple | verificada | 39/39 en vivo + 421 unitarias. `tickets.number` por fila y día (D1, `queueRef`); TV con "Ana P.", "Turno 12" y `place` (D2); ventanilla con nombre y apellido obligatorios (D3); voz "Ana Pérez, turno 12, ventanilla 1" (D4, pieza `number`, `code` se dice igual). `code` sigue interno. SQL `scripts/sql/spec39-numeros.sql`. Prompt: `docs/prompts/SPEC-39-frontend.md` |
 | [SPEC-40](docs/specs/SPEC-40-adaptadores-de-agenda-y-salud-plus.md) | Adaptadores de agenda: Salud Plus como adaptador propio | verificada | v2, 37/37 en vivo (simulador de Salud Plus) + 430 unitarias. Motor + adaptadores (`generic` = SPEC-34, `saludplus`): token reusado y renovado ante 401, `citas-rango` paginado, `detalle` solo de citas nuevas (D1, 4 a la vez, 300/ciclo, memoria por día), médico por `professionalLinks` o nombre único (D2) + `PUT professional-links`, Admisionada = programada (D3), sin consultorio (D4). Falta `api-pruebas` real. Prompt: `docs/prompts/SPEC-40-frontend.md` |
 | [SPEC-41](docs/specs/SPEC-41-ventanillas-de-admisiones-y-envio-al-consultorio.md) | Ventanillas de admisiones y envío de la persona al consultorio | verificada | v3, 87/87 en vivo (SSE real) + 441 unitarias. D1 un TV muestra consultorios, admisiones o ambas (`show: none`, `showAdmissions`); "puesto" → "ventanilla"; módulo sugerido; consultorios por admisionista; `refer` cierra admisión y crea el turno del médico en una transacción (D2 lugar = hora del envío), `direct` sin portero. D3 `counter` = "Turnos por servicio", D4 sin médico no se elige. Prompt: `docs/prompts/SPEC-41-frontend.md` |
-| [SPEC-42](docs/specs/SPEC-42-sin-codigos-ni-numeros-de-turno.md) | Sin códigos ni números de turno: siempre por el nombre | en curso | v2. **Fases 1 y 2 verificadas**: 78/78 y 89/89 en vivo (la 2, en una copia de la base) + 445 unitarias. Fase 1: agrega `ticketId`, `patientName` siempre, prefijo opcional (interno, `prefixAuto`), `already_waiting` en ventanilla, mensajes con el nombre, orden por llegada e `id`, logo por `id`. Fase 2: los quita, `POST` para buscar en la agenda. **El 3010 sigue en la fase 1** hasta la prueba del frontend; después del 2026-12-28, el código del negocio. Prompt: `docs/prompts/SPEC-42-fase-2-frontend.md` |
+| [SPEC-42](docs/specs/SPEC-42-sin-codigos-ni-numeros-de-turno.md) | Sin códigos ni números de turno: siempre por el nombre | en curso | v2. **Fases 1 y 2 verificadas**: 78/78 y 89/89 en vivo (la 2, en una copia de la base) + 445 unitarias. Fase 1: agrega `ticketId`, `patientName` siempre, prefijo opcional (interno, `prefixAuto`), `already_waiting` en ventanilla, mensajes con el nombre, orden por llegada e `id`, logo por `id`. Fase 2: los quita, `POST` para buscar en la agenda. La base local y el 3010, en la fase 2 desde el 2026-12-22; después del 2026-12-28, el código del negocio. Prompt: `docs/prompts/SPEC-42-fase-2-frontend.md` |
 | [SPEC-43](docs/specs/SPEC-43-nombre-del-consultorio-en-la-pantalla.md) | Nombre del consultorio en la pantalla | verificada | v2, 60/60 en vivo (agenda XML, SSE y audio reales) + 451 unitarias. `offices.screenName` manda sobre el número en cartelera, `ticket.called`, comprobante y voz (`officeSaidAs` manda sobre él); el personal y la carga siguen con `name`. `POST /offices` completo en una petición; `board.changed`. v2: la carga reconoce por nombre el creado a mano, aunque tenga otro número o servicio. Prompt: `docs/prompts/SPEC-43-frontend.md` |
-| [SPEC-44](docs/specs/SPEC-44-persona-por-ventanilla-y-televisor-fijo.md) | Persona por ventanilla, y el televisor no cambia de tipo | verificada | 41/41 en vivo + 445 unitarias. Una admisionista por ventanilla (`assignedTo`), solo usa la suya (403); asignar fija `users.roomId`. TV sin consultorios o sin admisiones: 400 al agregarlos. Sale al 3010 con la fase 2 de SPEC-42. Prompt: `docs/prompts/SPEC-44-frontend.md` |
+| [SPEC-44](docs/specs/SPEC-44-persona-por-ventanilla-y-televisor-fijo.md) | Persona por ventanilla, y el televisor no cambia de tipo | verificada | 41/41 en vivo + 445 unitarias. Una admisionista por ventanilla (`assignedTo`), solo usa la suya (403); asignar fija `users.roomId`. TV sin consultorios o sin admisiones: 400 al agregarlos. Prompt: `docs/prompts/SPEC-44-frontend.md` |
+| [SPEC-45](docs/specs/SPEC-45-lo-que-le-falta-al-frontend.md) | Lo que al frontend le falta del backend | verificada | 32/32 en vivo + 447 unitarias. `name` en `/brand`, `/screens/brand` y `brand.changed`; `GET /tickets/today` para la sección `tickets`. Sin columnas nuevas. Unificar consultorios y red del hospital, descartadas por el dueño |
+| [SPEC-46](docs/specs/SPEC-46-flujos-que-se-contradicen.md) | Flujos que se contradicen | verificada | 57/57 en vivo + 451 unitarias. Con pacientes hoy no se desactiva consultorio, servicio ni médico (`src/tickets/helpers/out-of-use.ts`); ventanillas solo por `/desks`; última ventanilla y admisionista atendiendo, 409; un TV no acepta ventanillas en `officeIds`. Sin columnas nuevas. Prompt: `docs/prompts/SPEC-46-frontend.md` |
+| [SPEC-47](docs/specs/SPEC-47-del-portero-al-consultorio.md) | Del portero al consultorio | verificada | 52/52 en vivo (SSE real) + 453 unitarias. Admisiones por portero (`admissionRoomIds`, vacía = todas) y elección obligatoria con varias (400; reemplaza el envío solo a la menos llena de SPEC-41); ventanilla desde la cuenta (`deskId`, `null` = la elige al entrar); `openBy`. D1 una fila por admisión: llama la primera que se libere. Tabla `user_admission_rooms`. Prompt: `docs/prompts/SPEC-47-frontend.md` |
+| [SPEC-48](docs/specs/SPEC-48-llegada-de-la-cita-desde-admisiones.md) | La llegada de una cita se registra también desde Admisiones | verificada | 27/27 en vivo + 454 unitarias. `withAppointment` en `refer` y `direct` (409 `has_appointment` pregunta en vez de mandar a Citas); cambiar de destino devuelve la cita a programada; `bookable` en `target-professionals`; `professionalName`, `serviceName` y `office` en `POST /appointments/search`. Una sola palabra por cosa en los mensajes. Sin columnas nuevas. Prompt: `docs/prompts/SPEC-48-frontend.md` |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
 
-- **2026-12-22** — SPEC-44 escrita (pedido del dueño por escrito), implementada y
-  verificada: 41/41 en vivo en una copia de la base (ya borrada) + 445 unitarias.
-  Frontend (su SPEC-50): pantalla Admisiones, un solo lugar para subir fotos y
-  videos, sin «Entregar turno», TV que no cambia de tipo. El dueño dejó
-  para después pasar el 3010 y la base local a la fase 2
-  (`docs/PASAR-A-LA-FASE-2.md`). Todo subido a `main` en los dos repos.
+- **2026-12-22** — Prueba de usabilidad de cada flujo por rol (pedido del dueño por
+  escrito): SPEC-48 implementada y verificada, 27/27 en vivo en una copia de la base (ya
+  borrada) + 454 unitarias; frontend en su SPEC-54 (1350 pruebas y navegador). El 3010 ya
+  la tiene. «Registro de llegada» y «Agenda de citas» se quedan separadas (el dueño). Falta
+  un televisor real y oír la voz. En GitHub.
 
-- **2026-12-21** — Frontend sincronizado con este backend (su SPEC-49, en
-  `D:\MVPs\DigiTurno\TurneTiFrontend`; aquí no cambió código): Citas, Mi cuenta,
-  Turnos en curso y "Hoy" llamaban rutas del monolito; nuevos "Cambiar fecha u
-  hora" y Negocios (super admin). Probado en el navegador contra la **fase 2** de
-  SPEC-42 en el 3011 con una copia de la base (ya borrada): agendar → llegada →
-  PIN → llamado → TV vinculado. El 3010 y la base local siguen en la fase 1. Falta
-  aquí, sin spec: nombre del negocio en `/screens/brand`, turnos de hoy para la
-  sección `tickets`, unificar consultorios y red del hospital
-  (`docs/backend/prompt-lo-que-falta.md` del frontend). Sin commit.
+- **2026-12-22** — Recorrido portero → admisión → ventanilla → consultorio → televisor
+  revisado (pedido del dueño por escrito): SPEC-47 implementada y verificada, 52/52 en
+  vivo en una copia de la base (ya borrada) + 453 unitarias, y hecho en el navegador;
+  frontend en su SPEC-53. El 3010 y la base local ya la tienen. Falta que el dueño lo
+  pruebe con un televisor real. En GitHub.
 
-- **2026-12-21** — SPEC-42 **fase 2** implementada y verificada tras la
-  confirmación del frontend: 89/89 en vivo en el 3011 con una copia de la base
-  (ya borrada) + 445 unitarias; build y lint limpios. El 3010, su `dist` y la
-  base local siguen en la fase 1. Falta: prueba del frontend por el túnel, pasar el
-  3010, y contar los usos viejos en el servidor. Sin commit.
+- **2026-12-22** — Auditoría de flujos repetidos y contradictorios (pedido del dueño por
+  escrito): SPEC-46 implementada y verificada, 57/57 en vivo en una copia de la base (ya
+  borrada) + 451 unitarias; frontend en su SPEC-52 (1336 pruebas y navegador). El 3010 ya
+  la tiene. Borradas del frontend, con el sí del dueño, las pantallas viejas sin menú
+  (`/operador`, los dos `historico`). En GitHub.
 
-- **2026-12-21** — SPEC-43 escrita (alcance del dueño por escrito),
-  implementada y verificada; v2 (el dueño aprobó reconocer por nombre, al cargar
-  la agenda, el creado a mano): 60/60 en vivo + 451 unitarias; build y lint
-  limpios. Base local: columna `offices.screenName`; negocios de prueba `s43-*`
-  apagados. API y túnel arriba. Sin commit.
+- **2026-12-22** — SPEC-45 aprobada por el dueño, implementada y verificada: 32/32 en
+  vivo en una copia de la base (ya borrada) + 447 unitarias; frontend conectado (su
+  SPEC-51, 1333 pruebas). Descartadas unificar consultorios y red del hospital: su
+  código salió del frontend. El túnel ya no es requisito para probar. El 3010
+  y la base local, pasados a la versión nueva con copia en `respaldos/`: mismos
+  registros en las 34 tablas y 58 lecturas por el frontend. Falta que el dueño pruebe
+  escribiendo (ventanillas, llamados). En GitHub.
 
-- **2026-12-21** — SPEC-42 escrita (el dueño entregó el alcance por escrito) y
-  **fase 1** implementada y verificada: 78/78 en vivo contra el 3010 + 445
-  unitarias; build y lint limpios. Base local: columna `services.prefixAuto`;
-  negocios de prueba `s42-*` apagados. Falta: que el frontend confirme para la
-  fase 2, y contar los usos viejos en el servidor. API y túnel arriba. Sin commit.
+- **2026-12-22** — Frontend comparado otra vez con este backend (aquí no cambió
+  código): rutas, campos, eventos y secciones, y una jornada completa por el
+  frontend compilado contra la fase 2 + SPEC-44 en el 3011, con una copia de la
+  base (ya borrada). Corregido en el frontend: la lista de usuarios se cortaba en
+  50 (`GET /users` pagina, `limit` de fábrica 50), `.env.example` y el puerto 3010
+  de fábrica. SPEC-45 escrita en borrador; el
+  dueño descartó unificar consultorios y red del hospital (código borrado del
+  frontend). El 3010 y la base local siguen en la
+  fase 1. En GitHub.
 
 ---
 

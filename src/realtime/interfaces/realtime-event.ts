@@ -81,8 +81,11 @@ export type RealtimeEvent =
   | { type: 'settings.changed' }
   /** Medianoche en la zona del negocio. */
   | { type: 'day.changed' }
-  /** Subieron o quitaron el logo (SPEC-24): las pantallas lo vuelven a pintar. */
-  | { type: 'brand.changed'; logo: BrandLogo | null }
+  /**
+   * Cambió el logo (SPEC-24) o el nombre del negocio (SPEC-45): las pantallas
+   * los vuelven a pintar. Siempre van los dos.
+   */
+  | { type: 'brand.changed'; name: string; logo: BrandLogo | null }
   /**
    * Cambió algo de esos televisores en el panel (SPEC-30, regla 16): sala,
    * qué muestran, diseño o contenido. Cada uno vuelve a pedir su foto; a un

@@ -157,7 +157,8 @@ la agenda), para poder volver a llamar o confirmar a quien no tiene cita.
 6. La sección `counter` (SPEC-28) se rotula **Turnos por servicio**, para no
    confundirla con las ventanillas de admisión.
 
-**Módulo sugerido**
+**Módulo sugerido** (desde SPEC-47 es solo una ayuda: con varias admisiones, registrar
+sin `roomId` da 400)
 
 7. Una ventanilla está **en uso** si tiene a alguien llamado, si llamó o cerró a
    alguien en los últimos 30 minutos, o si su pantalla se pidió en los últimos

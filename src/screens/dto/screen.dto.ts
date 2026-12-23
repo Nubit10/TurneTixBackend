@@ -285,14 +285,14 @@ export class PairScreenDto {
 
   @ApiPropertyOptional({
     example: 'Pared norte',
-    description: 'Nombre del aparato',
+    description: 'Nombre del dispositivo',
   })
   @IsOptional()
   @Transform(trimName)
-  @IsString({ message: 'Escribe el nombre del aparato.' })
-  @MinLength(1, { message: 'El nombre del aparato no puede quedar vacío.' })
+  @IsString({ message: 'Escribe el nombre del dispositivo.' })
+  @MinLength(1, { message: 'El nombre del dispositivo no puede quedar vacío.' })
   @MaxLength(NAME_MAX, {
-    message: `El nombre del aparato no puede pasar de ${NAME_MAX} caracteres.`,
+    message: `El nombre del dispositivo no puede pasar de ${NAME_MAX} caracteres.`,
   })
   name?: string;
 }
@@ -301,18 +301,18 @@ export class PairScreenDto {
 export class UpdateDeviceDto {
   @ApiPropertyOptional({
     example: 'Pared norte',
-    description: 'Nombre del aparato',
+    description: 'Nombre del dispositivo',
   })
   @IsOptional()
   @Transform(trimName)
-  @IsString({ message: 'Escribe el nombre del aparato.' })
-  @MinLength(1, { message: 'El nombre del aparato no puede quedar vacío.' })
+  @IsString({ message: 'Escribe el nombre del dispositivo.' })
+  @MinLength(1, { message: 'El nombre del dispositivo no puede quedar vacío.' })
   @MaxLength(NAME_MAX, {
-    message: `El nombre del aparato no puede pasar de ${NAME_MAX} caracteres.`,
+    message: `El nombre del dispositivo no puede pasar de ${NAME_MAX} caracteres.`,
   })
   name?: string;
 
-  @ApiPropertyOptional({ description: 'Si este aparato dice el llamado' })
+  @ApiPropertyOptional({ description: 'Si este dispositivo dice el llamado' })
   @IsOptional()
   @IsBoolean({ message: '"Con voz" debe ser sí o no.' })
   voice?: boolean;
@@ -327,14 +327,14 @@ export class PairRoomScreenDto extends CreateScreenDto {
 
   @ApiPropertyOptional({
     example: 'Pared norte',
-    description: 'SPEC-38: nombre del aparato',
+    description: 'SPEC-38: nombre del dispositivo',
   })
   @IsOptional()
   @Transform(trimName)
-  @IsString({ message: 'Escribe el nombre del aparato.' })
-  @MinLength(1, { message: 'El nombre del aparato no puede quedar vacío.' })
+  @IsString({ message: 'Escribe el nombre del dispositivo.' })
+  @MinLength(1, { message: 'El nombre del dispositivo no puede quedar vacío.' })
   @MaxLength(NAME_MAX, {
-    message: `El nombre del aparato no puede pasar de ${NAME_MAX} caracteres.`,
+    message: `El nombre del dispositivo no puede pasar de ${NAME_MAX} caracteres.`,
   })
   deviceName?: string;
 }

@@ -55,7 +55,7 @@ const SCREENS_MISMATCH =
 const EMPTY_ROOM = 'Esta sala no tiene televisores.';
 const OFFICE_UNKNOWN = 'Uno de los consultorios no existe. Recarga la página.';
 const DESK_HERE =
-  'Uno de los elegidos es una ventanilla de admisión: esas se manejan en "Ventanillas".';
+  'Uno de los elegidos es una ventanilla de admisión: esas se manejan en Admisiones.';
 
 /** Un consultorio de la sala (SPEC-38). */
 export interface RoomOffice {

@@ -1,22 +1,18 @@
-# Pendiente: pasar la API local (3010) y su base a la versión nueva
+# Pasar la API local (3010) y su base a la versión nueva
 
-**Estado: pendiente** (decisión del dueño, 2026-12-22: se deja para después).
-Al terminarlo, marca aquí la fecha y actualiza "Estado" en `AGENTS.md`.
+**Estado: hecho el 2026-12-22** (el dueño lo aprobó ese día). Sirve de guía para otro
+equipo o para el servidor.
 
-## Cómo está hoy
+- Copia de antes: `D:\MVPs\DigiTurno\respaldos\digiturno-antes-de-fase2-2026-12-22.sql`,
+  restaurada aparte para comprobar que sirve. La API anterior compilada está en
+  `respaldos\dist-antes-de-fase2-2026-12-22` (necesita la base de esa copia).
+- Mismos registros en las 34 tablas antes y después; los 443 turnos conservan
+  persona, horas, consultorio y estado.
+- Comprobado solo con lecturas por el frontend. Falta en la base real: asignar una
+  persona a una ventanilla y llamar a alguien (en copias ya se probó).
 
-- El código del repo ya trae la **fase 2 de SPEC-42** (sin códigos, números de
-  turno ni prefijos) y **SPEC-44** (persona por ventanilla y televisor que no
-  cambia de tipo).
-- La API del 3010 corre un `dist` anterior: fase 1 y sin SPEC-44. La base
-  `digiturno` tampoco ha cambiado.
-- El frontend funciona con las dos versiones. Con la vieja, la pantalla Admisiones
-  avisa que aún no se puede asignar persona a una ventanilla, y cada admisionista
-  elige la suya al entrar.
-
-> **No compiles ni arranques el código del repo contra la base `digiturno` antes de
-> hacer la copia.** En desarrollo (`STAGE=dev`), `synchronize` borra las columnas
-> al arrancar.
+> En otro equipo: **no compiles ni arranques este código contra una base sin
+> copiar.** En desarrollo (`STAGE=dev`), `synchronize` borra las columnas al arrancar.
 
 ## Qué se pierde
 
@@ -55,7 +51,8 @@ queda. Sin la copia de seguridad no hay vuelta atrás.
    - Hay los mismos negocios, usuarios, turnos y citas que antes.
    - En el frontend: asignar persona a una ventanilla en Admisiones, entrar con esa
      cuenta y llamar a alguien.
-   - Por el túnel: las pruebas pendientes del frontend T-48.6, T-48.7 y T-50.8.
+   - `GET /api/tickets/today` responde y `GET /api/brand` trae `name` (SPEC-45).
+   - En local: las pruebas pendientes del frontend T-48.6, T-48.7 y T-50.8.
 
 ## Si algo sale mal
 
