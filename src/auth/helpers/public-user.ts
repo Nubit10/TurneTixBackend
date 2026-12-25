@@ -15,10 +15,9 @@ export function toPublicUser(user: User) {
     room: user.room
       ? { id: user.room.id, name: user.room.name, floor: user.room.floor }
       : null,
-    // SPEC-33: dónde valida la contraseña.
-    authSource: user.authSource,
-    externalUsername: user.externalUsername ?? null,
     businessId: user.businessId,
+    // SPEC-56: el dueño de la institución entra a todas sus sedes.
+    isOwner: !!user.organizationId,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

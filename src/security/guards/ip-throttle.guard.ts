@@ -6,6 +6,7 @@ import {
   isMutation,
   rejectWithRetryAfter,
   waitForIp,
+  waitForStream,
 } from '../helpers/request-throttle';
 
 /**
@@ -20,11 +21,11 @@ export class IpThrottleGuard implements CanActivate {
     if (context.getType() !== 'http') return true;
     const http = context.switchToHttp();
     const request = http.getRequest<Request>();
-    if (isLiveChannel(request.originalUrl ?? request.url)) return true;
-
     const ip = request.ip;
     if (!ip) return true;
-    const wait = waitForIp(this.limiter, ip, isMutation(request.method));
+    const wait = isLiveChannel(request.originalUrl ?? request.url)
+      ? waitForStream(this.limiter, ip)
+      : waitForIp(this.limiter, ip, isMutation(request.method));
     if (wait !== null)
       throw rejectWithRetryAfter(http.getResponse<Response>(), wait);
     return true;

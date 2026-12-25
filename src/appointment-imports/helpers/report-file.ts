@@ -4,9 +4,9 @@
  * la extensión: el servidor de informes exporta un `.xls` que por dentro es XML.
  * Un XLSX puede ser de otro sistema: `report-format.ts` dice de cuál (SPEC-49).
  *
- * El XML se lee con expresiones regulares: lo genera siempre el mismo informe,
- * es plano y sin anidar. Si cambia de forma, lo que falla es encontrar filas, y
- * eso se avisa; no se lee mal un dato en silencio.
+ * El XML se lee buscando sus etiquetas (`report-xml.ts`): lo genera siempre el
+ * mismo informe, es plano y sin anidar. Si cambia de forma, lo que falla es
+ * encontrar filas, y eso se avisa; no se lee mal un dato en silencio.
  */
 import { FormatSource, ReportFormat } from '../interfaces/import-format';
 import {
@@ -27,6 +27,8 @@ import {
   gather,
   parseRow,
 } from './report-row';
+import { attributesOf, detailTags } from './report-xml';
+import { xlsxSize } from './xlsx-size';
 
 /**
  * ExcelJS abre el libro entero en memoria y en el hilo principal: un Excel de
@@ -34,41 +36,18 @@ import {
  */
 export const MAX_XLSX_BYTES = 2 * 1024 * 1024;
 
-const ENTITIES: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-};
+/** Citas que se cargan de una vez. */
+export const MAX_ROWS = 20_000;
 
-function unescapeXml(value: string): string {
-  return value.replace(/&(#\d+|#x[0-9a-fA-F]+|\w+);/g, (all, name: string) => {
-    if (name.startsWith('#x'))
-      return String.fromCodePoint(parseInt(name.slice(2), 16));
-    if (name.startsWith('#'))
-      return String.fromCodePoint(Number(name.slice(1)));
-    return ENTITIES[name] ?? all;
-  });
-}
-
-function attributesOf(tag: string): Record<string, string> {
-  const attributes: Record<string, string> = {};
-  for (const [, name, value] of tag.matchAll(/([\w.:]+)\s*=\s*"([^"]*)"/g))
-    attributes[name] = unescapeXml(value);
-  return attributes;
-}
-
-const onlyError = (reason: string): ReportRead => ({
+export const onlyError = (reason: string): ReportRead => ({
   rows: [],
   errors: [{ row: 0, reason }],
   dates: [],
 });
 
 export function readXml(content: string, timeZone: string): ReportRead {
-  const tags = [...content.matchAll(/<Detalles\b([^>]*?)\/?>/g)].map(
-    (m) => m[1],
-  );
+  // Una más del tope: quien carga avisa que son demasiadas.
+  const tags = detailTags(content, MAX_ROWS + 1);
   if (tags.length === 0)
     return onlyError(
       'El archivo XML no contiene citas (no se encontró ninguna etiqueta <Detalles>). Verifica que sea el Reporte de citas asignadas y no otro informe.',
@@ -318,6 +297,8 @@ const isLegacyExcel = (data: Uint8Array) =>
   OLE.every((byte, i) => data[i] === byte);
 
 export const XLSX_TOO_BIG = `El Excel pesa más de ${MAX_XLSX_BYTES / 1024 / 1024} MB. Súbelo por días, o exporta el reporte como XML.`;
+const XLSX_TOO_HEAVY =
+  'El Excel es demasiado grande por dentro. Súbelo por días, o exporta el reporte como XML.';
 const LEGACY_EXCEL =
   'El archivo es un Excel antiguo (.xls binario), que este sistema no lee. Vuelve a exportar el Reporte de citas asignadas como XML, o ábrelo en Excel y guárdalo como .xlsx.';
 const XLSX_DAMAGED =
@@ -344,8 +325,12 @@ export async function readReportFile(
 ): Promise<ReportRead> {
   if (isZip(data) && data.length > MAX_XLSX_BYTES)
     return onlyError(XLSX_TOO_BIG);
-  if (isZip(data))
+  if (isZip(data)) {
+    const size = await xlsxSize(data);
+    if (size === 'too_big') return onlyError(XLSX_TOO_HEAVY);
+    if (size === 'damaged') return onlyError(XLSX_DAMAGED);
     return withReason(() => readXlsx(data, timeZone, choice), XLSX_DAMAGED);
+  }
   if (isLegacyExcel(data)) return onlyError(LEGACY_EXCEL);
   return withReason(() => {
     // Como el monolito: sin `fatal`. `TextDecoder` ya quita el BOM inicial.

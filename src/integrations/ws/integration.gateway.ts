@@ -1,7 +1,10 @@
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import type { IncomingMessage } from 'node:http';
 import type { RawData, WebSocket } from 'ws';
+import { networkOf } from '../../security/helpers/network-of';
+import { RateLimiter } from '../../security/helpers/rate-limiter';
 import { CommandsService, Envelope } from '../core/commands.service';
 import {
   IntegrationAuthService,
@@ -18,6 +21,9 @@ export const WS_PATH = '/api/v1/integration/ws';
 const AUTH_TIMEOUT_MS = 10_000;
 const PING_EVERY_MS = 30_000;
 const MAX_MESSAGE_CHARS = 1024 * 1024;
+/** Mensajes sin contestar de un mismo canal: más, y no está escuchando. */
+const MAX_WAITING = 200;
+const CONNECTIONS_PER_MINUTE = 60;
 
 /**
  * WebSocket de integración (SPEC-32, sección D): comandos y eventos por el
@@ -37,24 +43,55 @@ export class IntegrationGateway implements OnGatewayConnection {
     private readonly commands: CommandsService,
     private readonly events: IntegrationEventsService,
     private readonly connections: ConnectionsRegistry,
-  ) {}
+    private readonly limiter: RateLimiter,
+    config: ConfigService,
+  ) {
+    this.trustProxy = config.get<string>('TRUST_PROXY') === '1';
+  }
+
+  private readonly trustProxy: boolean;
 
   handleConnection(socket: WebSocket, request: IncomingMessage) {
-    const ip = request.socket.remoteAddress ?? null;
+    const ip = clientIp(request, this.trustProxy);
+    socket.on('error', () => undefined);
+    const network = networkOf(ip) ?? 'sin-ip';
+    const door = this.limiter.hit(
+      'ws_connect',
+      network,
+      CONNECTIONS_PER_MINUTE,
+      60_000,
+    );
+    // Quien abre cientos de canales sin llave no pasa de aquí (SPEC-57).
+    const leave = door.allowed ? this.connections.enter(network) : null;
+    if (!leave) {
+      socket.close(1013, 'Demasiadas conexiones. Intenta en un minuto.');
+      setTimeout(() => socket.terminate(), 1_000).unref();
+      return;
+    }
     const url = new URL(request.url ?? '/', 'http://localhost');
     let ctx: IntegrationContext | null = null;
     let client: SocketClient | null = null;
     let alive = true;
     // Un mensaje a la vez: las respuestas salen en el orden de llegada.
     let queue: Promise<void> = Promise.resolve();
+    let waiting = 0;
     const enqueue = (job: () => Promise<void>) => {
+      waiting += 1;
+      if (waiting > MAX_WAITING) {
+        socket.close(1008, 'Demasiados mensajes sin esperar respuesta.');
+        socket.removeAllListeners('message');
+        return;
+      }
       queue = queue
         .then(job)
         .catch((error) =>
           this.logger.error(
             error instanceof Error ? error.stack : String(error),
           ),
-        );
+        )
+        .finally(() => {
+          waiting -= 1;
+        });
     };
 
     const authTimer = setTimeout(() => {
@@ -167,10 +204,23 @@ export class IntegrationGateway implements OnGatewayConnection {
     socket.on('close', () => {
       clearTimeout(authTimer);
       clearInterval(pinger);
+      leave();
       if (client) this.connections.remove(client);
     });
-    socket.on('error', () => undefined);
   }
+}
+
+/** Detrás de nginx, la que él escribe: la última de `X-Forwarded-For`. */
+export function clientIp(
+  request: IncomingMessage,
+  trustProxy: boolean,
+): string | null {
+  const header = request.headers['x-forwarded-for'];
+  const forwarded = (Array.isArray(header) ? header.join(',') : header)
+    ?.split(',')
+    .pop()
+    ?.trim();
+  return (trustProxy && forwarded) || request.socket.remoteAddress || null;
 }
 
 function parse(

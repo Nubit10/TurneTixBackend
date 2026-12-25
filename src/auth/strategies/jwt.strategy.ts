@@ -4,6 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Repository } from 'typeorm';
+import { INACTIVE_SITE, siteOfOwner } from '../helpers/owner-site';
 import { RevokedSession } from '../entities/revoked-session.entity';
 import { User } from '../entities/user.entity';
 import { SESSION_MAX_MS } from '../helpers/session-duration';
@@ -21,6 +22,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     configService: ConfigService,
   ) {
     super({
+      // Solo el algoritmo con que se firma: el del token lo escribe quien lo manda.
+      algorithms: ['HS256'],
       secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
     });
@@ -47,8 +50,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         'El usuario está inactivo, habla con un administrador.',
       );
 
+    // SPEC-56: el dueño de la institución puede estar en otra de sus sedes.
+    if (payload.businessId !== user.businessId) {
+      const site = await siteOfOwner(
+        this.userRepository.manager,
+        user,
+        payload.businessId,
+      );
+      if (!site) throw invalid();
+      user.businessId = site.id;
+      user.business = site;
+    }
+
     if (user.role !== UserRole.SUPER_ADMIN && !user.business?.isActive)
-      throw new UnauthorizedException('El negocio está inactivo.');
+      throw new UnauthorizedException(INACTIVE_SITE);
 
     if (user.credentialsVersion !== payload.cv) throw invalid();
 

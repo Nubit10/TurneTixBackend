@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
+import { PlanLimitsModule } from '../plan-limits/plan-limits.module';
 import { ServicesModule } from '../services/services.module';
 import { OfficeAlias } from './entities/office-alias.entity';
 import { Office } from './entities/office.entity';
@@ -14,6 +15,7 @@ import { OfficesService } from './offices.service';
     TypeOrmModule.forFeature([Office, OfficeAlias]),
     AuthModule,
     ServicesModule,
+    PlanLimitsModule,
   ],
   exports: [TypeOrmModule, OfficesService],
 })

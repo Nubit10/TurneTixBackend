@@ -14,7 +14,6 @@ import type { Request, Response } from 'express';
 import { BoardService } from '../board/board.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import {
-  columnsForScreen,
   eventForScreen,
   slotsForScreen,
 } from '../screen-filter/helpers/screen-filter';
@@ -52,17 +51,7 @@ export class ScreenBoardController {
     const slots = display.adsOnly
       ? []
       : slotsForScreen(photo.slots, screen.screenId, filter);
-    const columns = columnsForScreen(
-      photo.settings.columns,
-      screen.screenId,
-      filter,
-    );
-    return {
-      ...photo,
-      slots,
-      settings: { ...photo.settings, columns },
-      screen: display,
-    };
+    return { ...photo, slots, screen: display };
   }
 
   @Sse('stream')

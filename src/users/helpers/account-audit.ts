@@ -8,7 +8,6 @@
  * cambió, nunca su valor ni su hash. Funciones puras.
  */
 import { User } from '../../auth/entities/user.entity';
-import { AuthSource } from '../../auth/interfaces/auth-source';
 import { changedFields } from '../../security/helpers/changed-fields';
 import {
   EVENTS,
@@ -25,15 +24,13 @@ type Account = Pick<
   | 'isActive'
   | 'sections'
   | 'roomId'
-> &
-  // SPEC-33: sin valor = LOCAL.
-  Partial<Pick<User, 'authSource' | 'externalUsername'>> & {
-    /** SPEC-41: los consultorios a los que envía. */
-    referralOfficeIds?: string[];
-    /** SPEC-47: las admisiones de un portero y la ventanilla de una admisionista. */
-    admissionRoomIds?: string[];
-    deskId?: string | null;
-  };
+> & {
+  /** SPEC-41: los consultorios a los que envía. */
+  referralOfficeIds?: string[];
+  /** SPEC-47: las admisiones de un portero y la ventanilla de una admisionista. */
+  admissionRoomIds?: string[];
+  deskId?: string | null;
+};
 
 export function auditableSnapshot(account: Account) {
   return {
@@ -46,9 +43,6 @@ export function auditableSnapshot(account: Account) {
     sections: account.sections ?? null,
     // SPEC-36: la sala donde opera.
     roomId: account.roomId ?? null,
-    // SPEC-33: dónde valida la contraseña.
-    authSource: account.authSource ?? AuthSource.LOCAL,
-    externalUsername: account.externalUsername ?? null,
     // SPEC-41: a qué consultorios puede enviar personas.
     referralOfficeIds: [...(account.referralOfficeIds ?? [])].sort(),
     // SPEC-47: a qué admisiones manda el portero y dónde atiende la admisionista.

@@ -1,4 +1,3 @@
-import type { BoardColumn } from '../../board/helpers/board-columns';
 import type {
   RealtimeEvent,
   Slot,
@@ -16,7 +15,6 @@ import {
   UNKNOWN_OFFICE,
 } from './coverage';
 import {
-  columnsForScreen,
   eventForScreen,
   NO_FILTER,
   type ScreenFilter,
@@ -63,7 +61,7 @@ describe('qué muestra (SPEC-38)', () => {
     });
     const { NONE, ROOM, OFFICES, ALL } = ScreenShow;
     expect(addsWhatItLacks(tv(NONE, true), tv(ROOM, true))).toMatch(
-      /solo de admisiones/,
+      /solo de ventanillas/,
     );
     expect(addsWhatItLacks(tv(ROOM, false), tv(ROOM, true))).toMatch(
       /solo de consultorios/,
@@ -167,10 +165,6 @@ describe('presentación', () => {
 });
 
 describe('lo que recibe un televisor', () => {
-  const columns: BoardColumn[] = [
-    { field: 'patient', title: 'Paciente', active: true },
-    { field: 'service', title: 'Servicio', active: true },
-  ];
   const slot = (
     officeId: string,
     professionalId: string | null,
@@ -185,35 +179,21 @@ describe('lo que recibe un televisor', () => {
   const filter: ScreenFilter = {
     ...NO_FILTER,
     offices: new Map([['TV-PYM', new Set(['O1'])]]),
-    presentation: new Map([['TV-PYM', { show: 'program' as const }]]),
-    labels: {
-      service: new Map([['S1', 'CE']]),
-      program: new Map([['D-PYM', 'PYM']]),
-      specialty: new Map(),
-    },
-    columns,
   };
 
-  it('muestra todo: el mismo arreglo y las mismas columnas', () => {
+  it('muestra todo: el mismo arreglo', () => {
     const slots = [slot('O1', 'D-PYM'), slot('O2', 'D-OTRO')];
     expect(slotsForScreen(slots, 'TV-SUELTO', filter)).toBe(slots);
-    expect(columnsForScreen(columns, 'TV-SUELTO', filter)).toBe(columns);
   });
 
-  it('por consultorio: solo sus casillas (también la libre), con su columna Servicio', () => {
+  it('por consultorio: solo sus casillas (también la libre), sin tocarlas', () => {
     const slots = [slot('O1', 'D-PYM'), slot('O2', 'D-OTRO'), slot('O1', null)];
     const mine = slotsForScreen(slots, 'TV-PYM', filter);
-    expect(
-      mine.map((s) => [s.officeId, s.professionalId, s.serviceName]),
-    ).toEqual([
-      ['O1', 'D-PYM', 'PYM'],
-      ['O1', null, 'CE'],
-    ]);
-    expect(slots[0].serviceName).toBe('CE');
-    expect(columnsForScreen(columns, 'TV-PYM', filter)[1].show).toBe('program');
+    expect(mine).toEqual([slots[0], slots[2]]);
+    expect(mine[0]).toBe(slots[0]);
   });
 
-  it('el llamado ajeno no llega; el suyo sí, rotulado; lo demás pasa', () => {
+  it('el llamado ajeno no llega; el suyo sí, tal cual; lo demás pasa', () => {
     const called = (s: ReturnType<typeof slot>): RealtimeEvent => ({
       type: 'ticket.called',
       repeated: false,
@@ -222,10 +202,8 @@ describe('lo que recibe un televisor', () => {
     expect(
       eventForScreen(called(slot('O2', 'D-OTRO')), 'TV-PYM', filter),
     ).toBeNull();
-    const mine = eventForScreen(called(slot('O1', 'D-PYM')), 'TV-PYM', filter);
-    expect(mine && mine.type === 'ticket.called' && mine.slot.serviceName).toBe(
-      'PYM',
-    );
+    const own = called(slot('O1', 'D-PYM'));
+    expect(eventForScreen(own, 'TV-PYM', filter)).toBe(own);
     const other = called(slot('O2', 'D-OTRO'));
     expect(eventForScreen(other, 'TV-SUELTO', filter)).toBe(other);
     const freed: RealtimeEvent = {

@@ -1,5 +1,7 @@
 # Prompt para el frontend — SPEC-33: Entrar con el usuario del sistema del negocio
 
+> **Retirado (2026-12-24)** por la SPEC-54: ya no se aplica.
+
 > **Estado del backend:** SPEC-33 está **implementada y verificada**. Se puede
 > probar por el túnel (`docs/NGROK.md`; cabecera `ngrok-skip-browser-warning: 1`).
 > Spec completa: `docs/specs/SPEC-33-entrar-con-el-usuario-del-sistema-del-negocio.md`.

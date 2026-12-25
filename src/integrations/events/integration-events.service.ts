@@ -7,6 +7,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, LessThan, MoreThan } from 'typeorm';
 import { Business } from '../../businesses/entities/business.entity';
+import { oneAtATime, STARTUP_LOCKS } from '../../common/helpers/one-at-a-time';
 import { Office } from '../../offices/entities/office.entity';
 import { Professional } from '../../professionals/entities/professional.entity';
 import { Service } from '../../services/entities/service.entity';
@@ -60,7 +61,9 @@ export class IntegrationEventsService
   ) {}
 
   async onApplicationBootstrap() {
-    await this.dataSource.query(CHANGE_TRIGGERS_SQL);
+    await oneAtATime(this.dataSource, STARTUP_LOCKS.integrationTriggers, () =>
+      this.dataSource.query(CHANGE_TRIGGERS_SQL),
+    );
     this.timer = setInterval(() => void this.tick(), POLL_MS);
   }
 

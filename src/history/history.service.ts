@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
-import { Between, EntityManager, Not } from 'typeorm';
+import {
+  Between,
+  EntityManager,
+  type EntityTarget,
+  type FindOptionsWhere,
+  Not,
+  type ObjectLiteral,
+} from 'typeorm';
 import { Appointment } from '../appointments/entities/appointment.entity';
 import {
   addDays,
@@ -30,6 +37,34 @@ import {
 } from './helpers/history';
 import { boundPeriod, MAX_READ, MAX_ROWS, type Period } from './helpers/period';
 import { markOf, recallTexts } from './helpers/recalls';
+
+const APPOINTMENT_COLUMNS = [
+  'id',
+  'date',
+  'startsAt',
+  'status',
+  'patientName',
+  'patientDocument',
+  'documentType',
+  'professionalId',
+  'serviceId',
+  'previousProfessionalId',
+] as const satisfies ReadonlyArray<keyof Appointment>;
+type AppointmentRow = Pick<Appointment, (typeof APPOINTMENT_COLUMNS)[number]>;
+
+const TICKET_COLUMNS = [
+  'id',
+  'appointmentId',
+  'professionalId',
+  'officeId',
+  'status',
+  'date',
+  'arrivedAt',
+  'firstCalledAt',
+  'autoClosed',
+  'closedBy',
+] as const satisfies ReadonlyArray<keyof Ticket>;
+type TicketRow = Pick<Ticket, (typeof TICKET_COLUMNS)[number]>;
 
 /** Lo que el Historial y los Reportes comparten de un negocio. */
 export interface Scope {
@@ -131,6 +166,17 @@ export class HistoryService {
     return result;
   }
 
+  /** Solo esas columnas, sin armar la entidad. */
+  private rowsOf<Row>(
+    entity: EntityTarget<ObjectLiteral>,
+    columns: ReadonlyArray<keyof Row & string>,
+    where: FindOptionsWhere<ObjectLiteral>,
+  ) {
+    const q = this.manager.createQueryBuilder(entity, 'x').select([]);
+    for (const column of columns) q.addSelect(`x.${column}`, column);
+    return q.where(where);
+  }
+
   /** Una lectura tras otra, una sola por periodo (no día por día). */
   private async read(scope: Scope, period: Period, query: HistoryQueryDto) {
     const { businessId, timeZone } = scope;
@@ -138,20 +184,29 @@ export class HistoryService {
       ...(query.professionalId ? { professionalId: query.professionalId } : {}),
       ...(query.serviceId ? { serviceId: query.serviceId } : {}),
     };
-    const appointments = await this.manager.find(Appointment, {
-      where: {
+    // Filas sueltas y solo lo que se usa: 40 000 entidades completas tenían
+    // ocupado el proceso casi dos segundos, y con él a todos los demás.
+    const appointments = await this.rowsOf<AppointmentRow>(
+      Appointment,
+      APPOINTMENT_COLUMNS,
+      {
         businessId,
         date: Between(period.from, period.to),
         status: Not(AppointmentStatus.CANCELLED),
         ...filters,
       },
-      order: { startsAt: 'DESC', id: 'ASC' },
-      take: MAX_READ + 1,
-    });
-    const tickets = await this.manager.find(Ticket, {
-      where: { businessId, date: Between(period.from, period.to), ...filters },
-      take: MAX_READ + 1,
-    });
+    )
+      .orderBy('x.startsAt', 'DESC')
+      .addOrderBy('x.id', 'ASC')
+      .limit(MAX_READ + 1)
+      .getRawMany<AppointmentRow>();
+    const tickets = await this.rowsOf<TicketRow>(Ticket, TICKET_COLUMNS, {
+      businessId,
+      date: Between(period.from, period.to),
+      ...filters,
+    })
+      .limit(MAX_READ + 1)
+      .getRawMany<TicketRow>();
     const professionals = await this.manager.find(Professional, {
       where: { businessId },
       select: { id: true, officeId: true },
@@ -162,17 +217,14 @@ export class HistoryService {
     const incomplete =
       appointments.length > MAX_READ || tickets.length > MAX_READ;
     const officeOf = new Map(professionals.map((p) => [p.id, p.officeId]));
-    const historyTickets = tickets.map(
-      (t): HistoryTicket & { source: Ticket } => ({
-        ...t,
-        arrivalTime: wallClockOf(t.arrivedAt, timeZone).time,
-        source: t,
-      }),
-    );
+    const historyTickets = tickets.map((t): HistoryTicket & TicketRow => ({
+      ...t,
+      arrivalTime: wallClockOf(t.arrivedAt, timeZone).time,
+    }));
     const current = currentTicketByAppointment(historyTickets);
 
     const rows = appointments.slice(0, MAX_READ).map((a) => {
-      const ticket = current.get(a.id)?.source;
+      const ticket = current.get(a.id);
       const status: HistoryStatus = historyStatusOf(a, ticket);
       return {
         appointmentId: a.id,

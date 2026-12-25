@@ -43,6 +43,7 @@ import type {
   UpdateRoomDto,
 } from './dto/room.dto';
 import { ROOM_NAME_UNIQUE, Room } from './entities/room.entity';
+import { fillFirstRoom } from './helpers/only-room';
 import { MAX_ROOMS, repeatedRoomName, sameMembers } from './helpers/room';
 
 const NOTHING_TO_CHANGE = 'Indica qué quieres cambiar de la sala.';
@@ -55,7 +56,7 @@ const SCREENS_MISMATCH =
 const EMPTY_ROOM = 'Esta sala no tiene televisores.';
 const OFFICE_UNKNOWN = 'Uno de los consultorios no existe. Recarga la página.';
 const DESK_HERE =
-  'Uno de los elegidos es una ventanilla de admisión: esas se manejan en Admisiones.';
+  'Uno de los elegidos es una ventanilla: esas se manejan en Ventanillas.';
 
 /** Un consultorio de la sala (SPEC-38). */
 export interface RoomOffice {
@@ -225,6 +226,7 @@ export class RoomsService {
     } catch (error) {
       this.dbError(error, dto.name);
     }
+    await fillFirstRoom(this.roomRepository.manager, businessId, room.id);
     await this.record(user, ip, EVENTS.SALA_CREADA, room.name, {
       salaId: room.id,
     });

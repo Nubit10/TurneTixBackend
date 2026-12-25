@@ -7,6 +7,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  IsObject,
   ValidateNested,
 } from 'class-validator';
 
@@ -57,10 +58,25 @@ export class CreateBusinessDto {
   @IsTimeZone({ message: 'La zona horaria no es válida (ej: America/Bogota).' })
   timeZone?: string;
 
+  @ApiPropertyOptional({ example: 'Chinú' })
+  @IsOptional()
+  @IsString({ message: 'El municipio debe ser texto.' })
+  @MaxLength(80, { message: 'El municipio no puede superar 80 caracteres.' })
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Córdoba' })
+  @IsOptional()
+  @IsString({ message: 'El departamento debe ser texto.' })
+  @MaxLength(80, {
+    message: 'El departamento no puede superar 80 caracteres.',
+  })
+  department?: string;
+
   @ApiProperty({
     type: BusinessAdminDto,
     description: 'Primer administrador del negocio.',
   })
+  @IsObject({ message: 'Faltan los datos del administrador.' })
   @ValidateNested()
   @Type(() => BusinessAdminDto)
   admin: BusinessAdminDto;

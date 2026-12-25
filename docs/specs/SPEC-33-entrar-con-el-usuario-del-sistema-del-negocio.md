@@ -1,6 +1,6 @@
 # SPEC-33 — Entrar a DigiTurno con el usuario y la contraseña del sistema del negocio
 
-Estado: verificada (2026-12-13, v2; aprobada 2026-12-10 con D1–D3 recomendadas). Alcance: `src/auth` (un paso más en el
+Estado: descartada (2026-12-24) por la SPEC-54; estuvo verificada (2026-12-13, v2; aprobada 2026-12-10 con D1–D3 recomendadas). Alcance: `src/auth` (un paso más en el
 login), `src/identity-providers` (nuevo: la configuración por negocio; la
 entidad y el verificador se registran en `AuthModule`), y
 `users` (de dónde valida cada cuenta). No cambia la entrada del médico con

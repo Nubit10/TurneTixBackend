@@ -44,6 +44,6 @@ export const ROLE_INFO: Record<
   [UserRole.PORTER]: {
     label: 'Portero',
     description:
-      'Registra a las personas que llegan (nombre y apellido) y elige a qué admisión va cada una.',
+      'Registra a las personas que llegan (nombre y apellido) y elige a qué sala va cada una.',
   },
 };

@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { UserRole } from '../../auth/interfaces/user-role';
 import { Business } from '../../businesses/entities/business.entity';
+import { networkOf } from '../../security/helpers/network-of';
 import { RateLimiter } from '../../security/helpers/rate-limiter';
 import { EVENTS } from '../../security/interfaces/security-events';
 import { SecretsService } from '../../security/secrets.service';
@@ -97,7 +98,7 @@ export class IntegrationAuthService {
     ) {
       this.limiter.addFailure(
         'integration-key',
-        ip ?? 'sin-ip',
+        networkOf(ip) ?? 'sin-ip',
         BAD_KEY_LIMIT.windowMs,
       );
       throw fail(
@@ -209,7 +210,7 @@ export class IntegrationAuthService {
     if (
       this.limiter.isOverFailures(
         'integration-key',
-        ip ?? 'sin-ip',
+        networkOf(ip) ?? 'sin-ip',
         BAD_KEY_LIMIT.failures,
       )
     )
@@ -225,7 +226,7 @@ export class IntegrationAuthService {
   private rejectKey(ip: string | null): never {
     this.limiter.addFailure(
       'integration-key',
-      ip ?? 'sin-ip',
+      networkOf(ip) ?? 'sin-ip',
       BAD_KEY_LIMIT.windowMs,
     );
     void this.securityEvents.record({

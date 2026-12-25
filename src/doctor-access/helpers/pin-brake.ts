@@ -8,24 +8,29 @@
  * - En total, por negocio (D3): 30 fallos en 15 minutos bloquean 5 minutos a
  *   los equipos NUEVOS; los de confianza (donde ya entró un médico) siguen.
  * - Tope del servidor: 300 fallos en 15 minutos, igual, contra quien recorre
- *   códigos de negocio.
+ *   códigos de negocio. Con el PIN nuevo son 3000 (SPEC-57): sus 17 mil millones
+ *   de combinaciones no se adivinan, y con 300 bastaban treinta conexiones para
+ *   dejar sin entrar a los equipos nuevos de todos los hospitales.
  *
  * En memoria, por proceso: se pierde al reiniciar, y está bien (es una
  * ventana de minutos contra la fuerza bruta).
  */
+import { networkOf } from '../../security/helpers/network-of';
+
 export const FAILS_PER_DEVICE = 4;
 export const DEVICE_BLOCK_MS = 5 * 60 * 1000;
 export const FAILS_PER_BUSINESS = 30;
 /** Televisores (SPEC-20, monolito `freno-pin.ts`): PIN de 3 dígitos, frena antes. */
 export const SCREEN_FAILS_PER_BUSINESS = 20;
 export const FAILS_ON_SERVER = 300;
+export const FAILS_ON_SERVER_BY_IP = 3000;
 /**
  * SPEC-37, regla 9: con el PIN nuevo no se sabe el negocio hasta acertar, así
  * que el freno total va por IP: 10 fallos en 15 minutos la bloquean 15.
  */
 export const FAILS_PER_IP = 10;
 export const IP_BLOCK_MS = 15 * 60 * 1000;
-export const ipKey = (ip: string | null) => `ip:${ip ?? 'sin-ip'}`;
+export const ipKey = (ip: string | null) => `ip:${networkOf(ip) ?? 'sin-ip'}`;
 const isIpKey = (key: string) => key.startsWith('ip:');
 export const TOTAL_WINDOW_MS = 15 * 60 * 1000;
 export const TOTAL_BLOCK_MS = 5 * 60 * 1000;
@@ -59,6 +64,7 @@ export interface FailResult {
 }
 
 const SERVER = '*';
+const SERVER_BY_IP = '*ip';
 
 /** Lo que cambia entre puertas: el televisor frena antes por negocio (SPEC-20). */
 export interface BrakeLimits {
@@ -86,7 +92,7 @@ export class PinBrake {
     if (device && this.trusted.has(device)) return null;
     for (const [key, scope] of [
       [businessKey, isIpKey(businessKey) ? 'ip' : 'business'],
-      [SERVER, 'server'],
+      [isIpKey(businessKey) ? SERVER_BY_IP : SERVER, 'server'],
     ] as const) {
       const total = this.totals.get(key);
       if (total && total.blockedUntil > now)
@@ -124,7 +130,12 @@ export class PinBrake {
         byIp ? FAILS_PER_IP : this.limits.failsPerBusiness,
         byIp ? IP_BLOCK_MS : TOTAL_BLOCK_MS,
       ],
-      [SERVER, 'server', FAILS_ON_SERVER, TOTAL_BLOCK_MS],
+      [
+        byIp ? SERVER_BY_IP : SERVER,
+        'server',
+        byIp ? FAILS_ON_SERVER_BY_IP : FAILS_ON_SERVER,
+        TOTAL_BLOCK_MS,
+      ],
     ] as const) {
       const total = this.totals.get(key) ?? { fails: [], blockedUntil: 0 };
       total.fails = total.fails.filter((t) => t > now - TOTAL_WINDOW_MS);

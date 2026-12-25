@@ -18,6 +18,7 @@ import type { PinOrigin } from '../doctor-access/doctor-session.service';
 import { isUniqueViolation } from '../common/helpers/is-unique-violation';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecretsService } from '../security/secrets.service';
+import { networkOf } from '../security/helpers/network-of';
 import { SecurityEventsService } from '../security/security-events.service';
 import type { CreateScreenDto } from './dto/screen.dto';
 import {
@@ -43,8 +44,12 @@ import { SCREEN_NOT_FOUND, ScreensService } from './screens.service';
 const WINDOW_MS = 15 * 60 * 1000;
 /** Códigos que puede pedir un televisor (o una IP sin `X-Device-Id`). */
 export const PAIRING_REQUESTS = 10;
+/** Un televisor sin vincular pide uno cada 10 minutos: alcanza para 60 a la vez. */
+export const PAIRING_REQUESTS_PER_NETWORK = 120;
 /** Códigos equivocados que puede escribir un usuario del panel. */
 export const PAIRING_FAILS = 10;
+/** Códigos vigentes a la vez de un mismo aparato (varias ventanas de `/tv`). */
+export const LIVE_CODES_PER_DEVICE = 4;
 const PAIRING_NOT_FOUND = 'Ese vínculo ya no existe. Pide otro código.';
 
 const sameHash = (a: string, b: string) => {
@@ -63,6 +68,10 @@ const sameHash = (a: string, b: string) => {
 export class ScreenPairingService {
   private readonly logger = new Logger(ScreenPairingService.name);
   private readonly requests = new SlidingLimit(PAIRING_REQUESTS, WINDOW_MS);
+  private readonly requestsByNetwork = new SlidingLimit(
+    PAIRING_REQUESTS_PER_NETWORK,
+    WINDOW_MS,
+  );
   private readonly panelFails = new SlidingLimit(PAIRING_FAILS, WINDOW_MS);
 
   constructor(
@@ -78,10 +87,14 @@ export class ScreenPairingService {
 
   // --- El televisor (público) ---
 
-  /** Un código nuevo; el que este televisor tenía pendiente deja de servir. */
+  /** Un código nuevo; de los que este televisor tenía, siguen los últimos. */
   async request(origin: PinOrigin, response: Response) {
-    const key = origin.device ?? `ip:${origin.ip ?? 'sin-ip'}`;
-    const wait = this.requests.waitFor(key);
+    const network = `ip:${networkOf(origin.ip) ?? 'sin-ip'}`;
+    const key = origin.device ?? network;
+    // El equipo lo dice quien pregunta: cambiándolo se pedían códigos sin fin. La
+    // red también cuenta, con lugar para un hospital lleno de televisores.
+    const wait =
+      this.requests.waitFor(key) ?? this.requestsByNetwork.waitFor(network);
     if (wait !== null)
       throw tooMany(
         response,
@@ -89,15 +102,12 @@ export class ScreenPairingService {
         'Este televisor pidió demasiados códigos. Espera unos minutos y vuelve a intentarlo.',
       );
     this.requests.hit(key);
+    this.requestsByNetwork.hit(network);
     await this.pairingRepository.delete({
       expiresAt: LessThan(new Date()),
       screenId: IsNull(),
     });
-    if (origin.device)
-      await this.pairingRepository.delete({
-        deviceId: origin.device,
-        screenId: IsNull(),
-      });
+    if (origin.device) await this.keepNewestOf(origin.device);
 
     const secret = newPairingSecret();
     for (let draw = 0; draw < PAIRING_DRAWS; draw += 1) {
@@ -133,6 +143,22 @@ export class ScreenPairingService {
       'No se pudo dar un código libre. Vuelve a intentarlo.',
       HttpStatus.SERVICE_UNAVAILABLE,
     );
+  }
+
+  /**
+   * Los códigos vigentes de un aparato: se guardan los últimos. Borrarlos
+   * todos al pedir otro hacía que dos ventanas del mismo televisor se quitaran
+   * el código cada 3 s: el que se escribía en el panel ya no existía, y entre
+   * las dos gastaban el cupo de los demás televisores (SPEC-57).
+   */
+  private async keepNewestOf(device: string) {
+    const live = await this.pairingRepository.find({
+      where: { deviceId: device, screenId: IsNull() },
+      order: { expiresAt: 'DESC' },
+      select: { id: true },
+    });
+    const old = live.slice(LIVE_CODES_PER_DEVICE - 1).map((p) => p.id);
+    if (old.length) await this.pairingRepository.delete(old);
   }
 
   /** Lo que pregunta el televisor cada 3 s. El token sale UNA sola vez. */
@@ -194,6 +220,8 @@ export class ScreenPairingService {
     ip: string | null,
     response: Response,
   ) {
+    // Antes de crearlo: si el plan no da para otro, no queda un televisor vacío.
+    await this.screens.ensurePlanAllowsDevice(requireBusiness(user));
     const pairing = await this.claim(user, dto.code, response);
     let screenId: string;
     try {
@@ -231,6 +259,7 @@ export class ScreenPairingService {
     if (!exists) throw new NotFoundException(SCREEN_NOT_FOUND);
     // Antes de gastar el código: con el tope lleno, el código sigue sirviendo.
     await this.screens.ensureRoomForDevice(screenId);
+    await this.screens.ensurePlanAllowsDevice(businessId);
     const pairing = await this.claim(user, code, response);
     try {
       return await this.link(user, pairing, screenId, ip, deviceName);

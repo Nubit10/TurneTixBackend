@@ -10,8 +10,8 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Business } from '../../businesses/entities/business.entity';
+import { Organization } from '../../platform/entities/organization.entity';
 import { Room } from '../../rooms/entities/room.entity';
-import { AuthSource } from '../interfaces/auth-source';
 import { UserRole } from '../interfaces/user-role';
 
 @Entity('users')
@@ -26,6 +26,17 @@ export class User {
   @ManyToOne(() => Business, { nullable: true, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'businessId' })
   business?: Business | null;
+
+  /**
+   * SPEC-56: solo en el dueño de la institución (un ADMIN). Entra a todas las
+   * sedes de ese cliente, y solo él o Turnetix cambian su cuenta.
+   */
+  @Column('uuid', { nullable: true })
+  organizationId: string | null;
+
+  @ManyToOne(() => Organization, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'organizationId' })
+  organization?: Organization | null;
 
   @Column('text')
   fullName: string;
@@ -67,20 +78,13 @@ export class User {
   @Column('text', { array: true, nullable: true })
   sections: string[] | null;
 
-  /**
-   * SPEC-33: dónde se valida la contraseña. EXTERNAL = en el sistema del
-   * negocio; entonces `password` es un hash al azar que nadie conoce.
-   */
-  @Column({ type: 'enum', enum: AuthSource, default: AuthSource.LOCAL })
-  authSource: AuthSource;
-
-  /** SPEC-33: el usuario en el otro sistema, si no es el mismo de aquí. */
-  @Column('text', { nullable: true })
-  externalUsername: string | null;
-
   /** Sube con cada cambio de contraseña: los tokens anteriores dejan de valer. */
   @Column('int', { default: 0 })
   credentialsVersion: number;
+
+  /** El último ingreso con contraseña (SPEC-56). */
+  @Column('timestamptz', { nullable: true })
+  lastLoginAt: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

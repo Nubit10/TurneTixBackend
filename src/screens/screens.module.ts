@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { BoardModule } from '../board/board.module';
+import { PlanLimitsModule } from '../plan-limits/plan-limits.module';
 import { ScreenFilterModule } from '../screen-filter/screen-filter.module';
 import { ScreenDevice } from './entities/screen-device.entity';
 import { ScreenOffice } from './entities/screen-office.entity';
@@ -36,6 +37,7 @@ import { ScreensService } from './screens.service';
     AuthModule,
     BoardModule,
     ScreenFilterModule,
+    PlanLimitsModule,
   ],
   exports: [TypeOrmModule, ScreensService, ScreenPairingService],
 })

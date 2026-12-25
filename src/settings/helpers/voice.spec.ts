@@ -54,6 +54,27 @@ describe('voz del llamado (SPEC-22)', () => {
     expect(read.officeSaidAs).toEqual({ o1: '7' });
   });
 
+  it('SPEC-53: la voz elegida manda sobre el género; una desconocida se ignora', () => {
+    expect(storedVoice({ speaker: 'mateo', gender: 'female' })).toMatchObject({
+      speaker: 'mateo',
+      gender: 'male',
+    });
+    expect(storedVoice({ speaker: 'otra', gender: 'male' })).toMatchObject({
+      speaker: null,
+      gender: 'male',
+    });
+    expect(
+      cleanVoice(voice({ speaker: 'elena', gender: 'male' })),
+    ).toMatchObject({ speaker: 'elena', gender: 'female' });
+  });
+
+  it('SPEC-53: una velocidad guardada con los límites de antes queda en el nuevo', () => {
+    const speeds = [0.6, 0.85, 1.6].map(
+      (speed) => storedVoice({ speed }).speed,
+    );
+    expect(speeds).toEqual([0.7, 0.85, 1.5]);
+  });
+
   it('valida piezas, largos y que servicios y consultorios sean del negocio', () => {
     const ids = new Set(['s1']);
     const offices = new Set(['o1']);

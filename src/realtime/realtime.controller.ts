@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { UserRole } from '../auth/interfaces/user-role';
+import { eventForPerson } from './interfaces/realtime-event';
 import { RealtimeService } from './realtime.service';
 
 /** El canal en vivo del personal (SPEC-18): admisiones, Citas, "Turnos en curso". */
@@ -16,6 +17,8 @@ export class RealtimeController {
   @Auth(UserRole.ADMIN, UserRole.ADMISSIONS, UserRole.PORTER)
   stream(
     @GetUser('businessId') businessId: string,
+    @GetUser('id') userId: string,
+    @GetUser('role') role: UserRole,
     @Headers('last-event-id') lastEventId: string | undefined,
     @Query('since') since: string | undefined,
     @Ip() ip: string,
@@ -26,6 +29,8 @@ export class RealtimeController {
       ip: ip || null,
       mark: lastEventId || since || null,
       response: request.res as Response,
+      adapt: (event) =>
+        eventForPerson(event, { userId, seesAll: role === UserRole.ADMIN }),
     });
   }
 }

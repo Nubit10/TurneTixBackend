@@ -57,3 +57,11 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # postgres data
 /postgres
+
+# Motor de voz (SPEC-53): lo descarga `npm run voz:instalar`
+/voz/node_modules
+/voz/modelo
+/voz/pruebas
+
+# Fotos, videos y archivos del soporte técnico (SPEC-55): son de los clientes
+/archivos-de-soporte

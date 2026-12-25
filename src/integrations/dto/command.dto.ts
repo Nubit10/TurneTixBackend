@@ -15,6 +15,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  IsObject,
   ValidateNested,
 } from 'class-validator';
 import { DATE_FORMAT } from '../../appointments/helpers/local-time';
@@ -63,6 +64,7 @@ export class PatientDto {
 /** El cuerpo de una cita (comando `appointment.upsert`, ruta 6). */
 export class AppointmentBodyDto {
   @ApiProperty({ type: PatientDto })
+  @IsObject({ message: 'Faltan los datos del paciente (patient).' })
   @ValidateNested()
   @Type(() => PatientDto)
   patient: PatientDto;
@@ -313,6 +315,7 @@ export class ListAppointmentsQueryDto {
   @Type(() => Number)
   @IsInt({ message: 'offset tiene que ser un número entero.' })
   @Min(0)
+  @Max(1_000_000)
   offset?: number;
 }
 

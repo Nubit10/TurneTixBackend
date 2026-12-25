@@ -11,10 +11,10 @@ import { DoctorAccessModule } from './doctor-access/doctor-access.module';
 import { DoctorDeskModule } from './doctor-desk/doctor-desk.module';
 import { EndOfDayModule } from './jobs/end-of-day/end-of-day.module';
 import { CommonModule } from './common/common.module';
+import { databaseLimits, databaseSsl } from './common/helpers/startup';
 import { SecurityModule } from './security/security.module';
 import { ScreensModule } from './screens/screens.module';
 import { RoomsModule } from './rooms/rooms.module';
-import { IdentityProvidersModule } from './identity-providers/identity-providers.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { VoiceEngineModule, VoiceModule } from './voice/voice.module';
 import { SeedModule } from './seed/seed.module';
@@ -37,6 +37,8 @@ import { HistoryModule } from './history/history.module';
 import { ReportsModule } from './reports/reports.module';
 import { CounterModule } from './counter/counter.module';
 import { StatisticsModule } from './statistics/statistics.module';
+import { SupportModule } from './support/support.module';
+import { PlatformModule } from './platform/platform.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -46,6 +48,7 @@ import { StatisticsModule } from './statistics/statistics.module';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const stage = configService.get<string>('STAGE');
+        const read = (name: string) => configService.get<string>(name);
         return {
           type: 'postgres',
           host: configService.get<string>('DB_HOST'),
@@ -55,7 +58,8 @@ import { StatisticsModule } from './statistics/statistics.module';
           password: configService.get<string>('DB_PASSWORD'),
           autoLoadEntities: true,
           synchronize: stage === 'dev',
-          ssl: stage === 'prod' ? { rejectUnauthorized: false } : false,
+          ssl: databaseSsl(read),
+          extra: databaseLimits(read),
         };
       },
     }),
@@ -68,7 +72,6 @@ import { StatisticsModule } from './statistics/statistics.module';
     ScreensModule,
     RoomsModule,
     IntegrationsModule,
-    IdentityProvidersModule,
     VoiceEngineModule,
     VoiceModule,
     MediaModule,
@@ -95,6 +98,8 @@ import { StatisticsModule } from './statistics/statistics.module';
     ReportsModule,
     CounterModule,
     StatisticsModule,
+    SupportModule,
+    PlatformModule,
   ],
 })
 export class AppModule {}

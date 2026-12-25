@@ -16,6 +16,18 @@ export class IntegrationDocsController {
     const proto =
       (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0] ??
       req.protocol;
-    return integrationManifest(`${proto}://${req.get('host')}`);
+    return integrationManifest(`${proto}://${publicHost(req)}`);
   }
+}
+
+/**
+ * El dominio por el que entró la petición. El frontend reenvía y cambia `Host`
+ * por el de esta máquina: sin esto, la guía le daba a los desarrolladores una
+ * dirección interna que nadie puede abrir (SPEC-57).
+ */
+function publicHost(req: Request): string {
+  const forwarded = req.get('x-forwarded-host')?.split(',')[0].trim() ?? '';
+  return /^[\w.-]+(:\d{1,5})?$/.test(forwarded)
+    ? forwarded
+    : (req.get('host') ?? '');
 }

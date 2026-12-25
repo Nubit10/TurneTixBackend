@@ -66,7 +66,7 @@ export const FIELDS: Record<BoardField, FieldInfo> = {
     field: 'service',
     title: 'Servicio',
     description:
-      'Servicio del consultorio, con su abreviatura si tiene una (o el programa o la especialidad del médico, si se elige).',
+      'Servicio del consultorio. Los televisores ya no la muestran: la franja dice el lugar.',
     personal: false,
   },
   office: {
@@ -112,7 +112,6 @@ export const MAX_BACKGROUND = 500;
 
 export const INITIAL_COLUMNS: readonly BoardColumn[] = [
   { field: 'patient', title: FIELDS.patient.title, active: true },
-  { field: 'service', title: FIELDS.service.title, active: true },
   { field: 'office', title: FIELDS.office.title, active: true },
 ];
 
@@ -215,33 +214,6 @@ export const activeColumns = (columns: readonly BoardColumn[]) =>
 export const shows = (columns: readonly BoardColumn[], field: BoardField) =>
   columns.some((c) => c.active && c.field === field);
 
-/** Qué muestra la columna Servicio en ese consultorio; null = el servicio. */
-export function serviceShowIn(
-  columns: readonly BoardColumn[],
-  officeId: string,
-): ServiceShow | null {
-  const service = columns.find((c) => c.active && c.field === 'service');
-  if (!service) return null;
-  const exception = service.showByOffice?.[officeId];
-  if (exception) return exception === 'service' ? null : exception;
-  return service.show ?? null;
-}
-
-/** Si hay que buscar el programa o la especialidad de los médicos. */
-export function needs(
-  columns: readonly BoardColumn[],
-  what: 'program' | 'specialty',
-): boolean {
-  if (shows(columns, what)) return true;
-  const service = columns.find((c) => c.active && c.field === 'service');
-  if (!service) return false;
-  const all = [
-    service.show,
-    ...Object.values(service.showByOffice ?? {}),
-  ].filter(Boolean);
-  return all.some((s) => s === what || s === 'programOrSpecialty');
-}
-
 // --- Abreviaturas ---
 
 export interface Abbreviation {
@@ -293,7 +265,7 @@ export function storedAbbreviations(value: unknown): Abbreviation[] {
   return result.slice(0, MAX_ABBREVIATIONS);
 }
 
-/** El nombre del servicio con su abreviatura, si tiene. */
+/** El nombre del programa o la especialidad con su abreviatura, si tiene. */
 export function abbreviate(
   name: string,
   list: readonly Abbreviation[],

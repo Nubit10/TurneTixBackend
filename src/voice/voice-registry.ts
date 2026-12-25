@@ -10,12 +10,13 @@
  * Tope y vencimiento: un llamado se pide en los minutos siguientes o no se
  * pide; guardarlo una jornada entera sería guardar nombres sin motivo.
  */
-import type { Gender } from './engine/piper-engine';
+import type { Gender } from './engine/voice-engine';
 
 export interface RememberedCall {
   text: string;
   speed: number;
   gender: Gender;
+  speaker?: string | null;
 }
 
 const MAX_PER_BUSINESS = 300;
@@ -52,7 +53,8 @@ export class VoiceRegistry {
   read(businessId: string, id: string): RememberedCall | null {
     const found = this.calls.get(businessId)?.get(id);
     if (!found || found.expires <= this.now()) return null;
-    return { text: found.text, speed: found.speed, gender: found.gender };
+    const { text, speed, gender, speaker } = found;
+    return { text, speed, gender, speaker };
   }
 
   /** Como `read`, pero da hasta `maxMs` para que el llamado se apunte. */

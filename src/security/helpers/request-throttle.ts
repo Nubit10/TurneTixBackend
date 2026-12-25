@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import type { Response } from 'express';
+import { networkOf } from './network-of';
 import { RateLimiter } from './rate-limiter';
 
 /**
@@ -11,7 +12,10 @@ import { RateLimiter } from './rate-limiter';
  *   - Mutaciones por IP: 600/min.
  *   - Mutaciones por persona: 120/min (2/s sostenido), por usuario, no por IP,
  *     para que el bucle de uno no frene a todos.
- * Los canales en vivo (`/stream`) no cuentan: son conexiones largas.
+ *   - Canales en vivo (`/stream`) que se abren por IP: 600/min, aparte. Son
+ *     conexiones largas; abrir muchas por segundo con tokens inventados solo
+ *     le da trabajo a la base (SPEC-57).
+ * Una IPv6 se cuenta por su red /64 (`networkOf`).
  */
 const ONE_MINUTE = 60_000;
 
@@ -19,6 +23,7 @@ export const GENERAL_LIMITS = {
   requestsPerIp: 3000,
   mutationsPerIp: 600,
   mutationsPerPerson: 120,
+  streamsPerIp: 600,
   windowMs: ONE_MINUTE,
 } as const;
 
@@ -58,25 +63,36 @@ export function waitForIp(
   ip: string,
   mutation: boolean,
 ): number | null {
+  const network = networkOf(ip) ?? ip;
   const wait = waitIfExceeded(
     limiter,
     'api_ip',
-    ip,
+    network,
     GENERAL_LIMITS.requestsPerIp,
   );
   if (wait !== null || !mutation) return wait;
   return waitIfExceeded(
     limiter,
     'api_mutation_ip',
-    ip,
+    network,
     GENERAL_LIMITS.mutationsPerIp,
   );
 }
 
-/** Cupo de mutaciones de una persona (`user` o `professional`, módulo 7). */
+/** Cupo de canales en vivo que abre una IP, tenga o no sesión. */
+export function waitForStream(limiter: RateLimiter, ip: string): number | null {
+  return waitIfExceeded(
+    limiter,
+    'api_stream_ip',
+    networkOf(ip) ?? ip,
+    GENERAL_LIMITS.streamsPerIp,
+  );
+}
+
+/** Cupo de mutaciones de una persona (`user`, o `doctor` si entró con PIN). */
 export function waitForPerson(
   limiter: RateLimiter,
-  kind: 'user' | 'professional',
+  kind: 'user' | 'doctor',
   id: string,
 ): number | null {
   return waitIfExceeded(

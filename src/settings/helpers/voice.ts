@@ -9,6 +9,7 @@
  */
 import type { CallVoice } from '../../realtime/interfaces/realtime-event';
 import { withNameAccent } from './name-accents';
+import { speakerOf } from './speakers';
 
 export type { CallVoice };
 
@@ -28,8 +29,9 @@ export type NameFormat = (typeof NAME_FORMATS)[number];
 export const VOICE_GENDERS = ['female', 'male'] as const;
 export type VoiceGender = (typeof VOICE_GENDERS)[number];
 
-export const MIN_SPEED = 0.6;
-export const MAX_SPEED = 1.6;
+/** SPEC-53: fuera de esto las voces repiten o se comen palabras. */
+export const MIN_SPEED = 0.7;
+export const MAX_SPEED = 1.5;
 export const MAX_PHRASE = 80;
 export const MAX_SAID = 40;
 export const MAX_SAID_OFFICES = 300;
@@ -43,6 +45,8 @@ export interface VoiceSettings {
   volume: number;
   bell: boolean;
   gender: VoiceGender;
+  /** SPEC-53: la voz elegida; `null` = la primera de su género. */
+  speaker: string | null;
   officePhrase: string;
   officePhraseByService: Record<string, string>;
   officeSaidAs: Record<string, string>;
@@ -57,6 +61,7 @@ const DEFAULT: VoiceSettings = {
   volume: 1,
   bell: false,
   gender: 'female',
+  speaker: null,
   officePhrase: DEFAULT_OFFICE_PHRASE,
   officePhraseByService: {},
   officeSaidAs: {},
@@ -132,6 +137,7 @@ export function voiceProblem(
 
 /** Saneada para guardar: frase general vacía = la de partida; vacías por servicio o consultorio, fuera. */
 export function cleanVoice(voice: VoiceSettings): VoiceSettings {
+  const speaker = speakerOf(voice.speaker);
   const cleanMap = (map: Record<string, string>) =>
     Object.fromEntries(
       Object.entries(map)
@@ -145,7 +151,9 @@ export function cleanVoice(voice: VoiceSettings): VoiceSettings {
     speed: voice.speed,
     volume: voice.volume,
     bell: voice.bell,
-    gender: voice.gender,
+    // El género es el de la voz elegida: lo usa el televisor si no llega el audio.
+    gender: speaker?.gender ?? voice.gender,
+    speaker: speaker?.id ?? null,
     officePhrase: sanitizePhrase(voice.officePhrase) || DEFAULT_OFFICE_PHRASE,
     officePhraseByService: cleanMap(voice.officePhraseByService),
     officeSaidAs: cleanMap(voice.officeSaidAs),
@@ -171,11 +179,18 @@ export function storedVoice(raw: unknown): VoiceSettings {
     voice.nameFormat = raw.nameFormat as NameFormat;
   const inRange = (v: unknown, min: number, max: number): v is number =>
     typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
-  if (inRange(raw.speed, MIN_SPEED, MAX_SPEED)) voice.speed = raw.speed;
+  // Antes iba de 0.6 a 1.6: lo guardado así queda en el límite más cercano.
+  if (inRange(raw.speed, 0.6, 1.6))
+    voice.speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, raw.speed));
   if (inRange(raw.volume, 0, 1)) voice.volume = raw.volume;
   if (typeof raw.bell === 'boolean') voice.bell = raw.bell;
   if (VOICE_GENDERS.some((g) => g === raw.gender))
     voice.gender = raw.gender as VoiceGender;
+  const speaker = speakerOf(raw.speaker);
+  if (speaker) {
+    voice.speaker = speaker.id;
+    voice.gender = speaker.gender;
+  }
   if (typeof raw.officePhrase === 'string')
     voice.officePhrase =
       sanitizePhrase(raw.officePhrase).slice(0, MAX_PHRASE) ||
@@ -435,6 +450,7 @@ export function callVoice(
     volume: voice.volume,
     bell: voice.bell,
     gender: voice.gender,
+    ...(voice.speaker ? { speaker: voice.speaker } : {}),
     speed: voice.speed,
   };
 }

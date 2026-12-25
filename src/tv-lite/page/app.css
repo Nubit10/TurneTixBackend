@@ -43,6 +43,7 @@ p, h1 { margin: 0; }
 .empty { position: absolute; top: 50%; left: 4%; right: 4%; margin-top: -3rem; text-align: center; font-size: 4rem; color: #5b708f; }
 .card { position: absolute; box-sizing: border-box; overflow: hidden; border: .3rem solid #d8e5f7; border-radius: 1.8rem; background: #fff; text-align: center; }
 .card .place { color: #fff; background: #1668d9; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
+.card .icon { display: inline-block; width: 1.3em; height: 1.3em; margin-right: .4em; vertical-align: -.28em; }
 .card .name { font-weight: bold; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
 .card .detail { color: #2b4366; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3%; }
 .card.last { background: #dcebfd; border-color: #1668d9; }

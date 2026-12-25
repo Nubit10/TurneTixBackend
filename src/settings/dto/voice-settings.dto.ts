@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -8,6 +8,7 @@ import {
   IsInt,
   IsNumber,
   IsObject,
+  IsOptional,
   IsString,
   Max,
   MaxLength,
@@ -24,6 +25,7 @@ import {
   type VoiceGender,
   type VoicePiece,
 } from '../helpers/voice';
+import { SPEAKER_IDS } from '../helpers/speakers';
 
 /** La voz como la tiene el administrador en pantalla (SPEC-22). */
 export class VoiceSettingsDto {
@@ -74,6 +76,12 @@ export class VoiceSettingsDto {
   @ApiProperty({ enum: VOICE_GENDERS })
   @IsIn(VOICE_GENDERS, { message: 'La voz es de mujer o de hombre.' })
   gender: VoiceGender;
+
+  /** SPEC-53: manda sobre `gender`. Sin ella, la primera de ese género. */
+  @ApiPropertyOptional({ enum: SPEAKER_IDS, nullable: true })
+  @IsOptional()
+  @IsIn(SPEAKER_IDS, { message: 'Esa voz no existe. Recarga la página.' })
+  speaker?: string | null;
 
   @ApiProperty({ example: 'consultorio número {number}' })
   @IsString({ message: 'La frase del consultorio debe ser texto.' })

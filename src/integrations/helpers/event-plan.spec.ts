@@ -1,5 +1,6 @@
 import { planEvents } from './event-plan';
-import { isPrivateIp, webhookUrlShapeProblem } from './webhook-url';
+import { isPrivateIp } from '../../common/helpers/private-network';
+import { webhookUrlShapeProblem } from './webhook-url';
 import { signatureHeader, verifySignature } from './signature';
 import { hashKey, isWellFormedKey, newApiKey } from './api-key';
 import { EVENT_ID, ulid } from './ulid';

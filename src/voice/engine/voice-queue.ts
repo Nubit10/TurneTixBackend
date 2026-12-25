@@ -1,8 +1,10 @@
 /**
- * Cuántos Piper corren a la vez y en qué orden entran (SPEC-23, regla 5;
+ * Cuántos audios se generan a la vez y en qué orden entran (SPEC-23, regla 5;
  * monolito `lib/voz/turnero.ts`).
  *
  *   - `call`: un televisor espera ese audio AHORA. Entra primero siempre.
+ *   - `listen`: "Escuchar" en Ajustes (SPEC-53). Ocupa el puesto de un `warm`,
+ *     pero pasa antes que ellos: hay alguien esperando oírlo.
  *   - `warm`: el audio de quien espera en la sala, por si lo llaman. Usa
  *     como mucho `max - 1` puestos (siempre queda uno para un llamado) y no
  *     entra mientras un llamado corre o espera: una síntesis a la par le
@@ -11,7 +13,7 @@
  * Un `warm` que aún espera puede subir a `call` (`dispatch` tras cambiar su
  * ficha): el médico llamó justo a ese paciente.
  */
-export type Priority = 'call' | 'warm';
+export type Priority = 'call' | 'listen' | 'warm';
 
 export class DiscardedJob extends Error {
   constructor() {
@@ -83,7 +85,10 @@ export class VoiceQueue {
     if (this.inUse >= this.max) return undefined;
     const call = this.waiting.find((w) => w.ticket.priority === 'call');
     if (call || !this.warmFits()) return call;
-    return this.waiting[0];
+    return (
+      this.waiting.find((w) => w.ticket.priority === 'listen') ??
+      this.waiting[0]
+    );
   }
 
   private warmFits(): boolean {
@@ -93,13 +98,13 @@ export class VoiceQueue {
   private enter(w: Waiting) {
     this.waiting = this.waiting.filter((other) => other !== w);
     this.inUse++;
-    if (w.ticket.priority === 'warm') this.warmInUse++;
+    if (w.ticket.priority !== 'call') this.warmInUse++;
     w.go();
   }
 
   private leave(entered: Priority) {
     this.inUse--;
-    if (entered === 'warm') this.warmInUse--;
+    if (entered !== 'call') this.warmInUse--;
     this.dispatch();
   }
 }

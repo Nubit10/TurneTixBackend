@@ -34,6 +34,7 @@ import {
   type ControlMessage,
   HEARTBEAT,
   type LiveMessage,
+  PLATFORM_CHANNEL,
   type RealtimeEvent,
   SCREEN_UNLINKED,
   SESSION_CLOSED,
@@ -313,7 +314,8 @@ export class RealtimeService implements OnModuleDestroy {
     if (!admission.admitted) {
       if (this.capacity.shouldLogRejection())
         await this.securityEvents.record({
-          businessId: input.businessId,
+          businessId:
+            input.businessId === PLATFORM_CHANNEL ? null : input.businessId,
           type: EVENTS.CANAL_EN_VIVO_RECHAZADO,
           success: false,
           ip: input.ip,
@@ -402,6 +404,8 @@ export class RealtimeService implements OnModuleDestroy {
 
   /** Un reloj por negocio con canales abiertos (regla 9). */
   private async watchMidnight(businessId: string) {
+    // El canal del dueño no tiene negocio ni zona horaria (SPEC-55).
+    if (businessId === PLATFORM_CHANNEL) return;
     if (this.midnightTimers.has(businessId)) return;
     const business = await this.manager.findOne(Business, {
       where: { id: businessId },

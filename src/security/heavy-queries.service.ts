@@ -1,5 +1,7 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InFlight } from './helpers/in-flight';
+import { networkOf } from './helpers/network-of';
 import { RateLimiter } from './helpers/rate-limiter';
 import { TooManyRequests } from './helpers/request-throttle';
 
@@ -9,7 +11,8 @@ import { TooManyRequests } from './helpers/request-throttle';
  *   1. Por usuario.
  *   2. Por IP, amplio (todo el hospital comparte una IP).
  *   3. Un techo global de consultas pesadas a la vez: la que no cabe recibe
- *      503 en el acto, sin cola (una cola solo retrasa el problema).
+ *      503 en el acto, sin cola (una cola solo retrasa el problema). Una sola
+ *      persona ocupa la mitad como mucho: no deja a las demás sin informes.
  *
  * `history` es el Historial y los Reportes (SPEC-27), con un solo cupo;
  * `statistics`, las Estadísticas (SPEC-29), con los cupos del monolito.
@@ -52,6 +55,7 @@ const minutesOf = (ms: number) => {
 @Injectable()
 export class HeavyQueriesService {
   private running = 0;
+  private readonly byUser = new InFlight();
   private readonly maxAtOnce: number;
 
   constructor(
@@ -74,14 +78,17 @@ export class HeavyQueriesService {
     response?: { setHeader(name: string, value: string): unknown },
   ): Promise<T> {
     this.brake(type, who, response);
-    if (this.running >= this.maxAtOnce) {
+    if (
+      this.running >= this.maxAtOnce ||
+      this.byUser.of(who.userId) >= Math.max(1, Math.ceil(this.maxAtOnce / 2))
+    ) {
       throw new ServiceUnavailableException(
         'El servidor está generando otros informes en este momento. Vuelve a intentarlo en unos segundos.',
       );
     }
     this.running += 1;
     try {
-      return await query();
+      return await this.byUser.run(who.userId, query);
     } finally {
       this.running -= 1;
     }
@@ -95,7 +102,12 @@ export class HeavyQueriesService {
     const { perUser, perOrigin, windowMs } = HEAVY_QUERY_LIMITS[type];
     // Como antes: si la IP ya se pasó, no se le cuenta al usuario.
     let hit = who.ip
-      ? this.limiter.hit(`${type}_ip`, who.ip, perOrigin, windowMs)
+      ? this.limiter.hit(
+          `${type}_ip`,
+          networkOf(who.ip) ?? who.ip,
+          perOrigin,
+          windowMs,
+        )
       : null;
     if (!hit || hit.allowed)
       hit = this.limiter.hit(`${type}_user`, who.userId, perUser, windowMs);

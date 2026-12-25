@@ -21,6 +21,7 @@ interface Slot {
 }
 interface Rules {
   placeOf(slot: Partial<Slot>): string;
+  iconOf(slot: { icon?: string | null }): string;
   detailOf(slot: Partial<Slot>, columns: unknown[], offset: number): string;
   clock(ms: number, offset: number): string;
   compare(a: string, b: string): number;
@@ -31,6 +32,11 @@ interface Rules {
     height: number,
     unit: number,
   ): { cols: number; rows: number; perPage: number; pages: number };
+  fitName(
+    name: string,
+    width: number,
+    height: number,
+  ): { lines: string[]; size: number };
   toSay(
     slots: Partial<Slot>[],
     seen: Record<string, boolean>,
@@ -65,7 +71,9 @@ describe('la cartelera liviana en navegadores viejos (SPEC-51)', () => {
   });
 
   it('todo lo pide a su propio dominio', () => {
-    expect(source + read('index.html') + read('app.css')).not.toMatch(
+    // El nombre del formato SVG no es una dirección que se pida.
+    const page = source.replace("'http://www.w3.org/2000/svg'", '');
+    expect(page + read('index.html') + read('app.css')).not.toMatch(
       /(src|href)="https?:|url\(["']?https?:|'https?:\/\//,
     );
   });
@@ -91,6 +99,13 @@ describe('lo que muestra', () => {
         officeNumber: null,
       }),
     ).toBe('Admisiones');
+  });
+
+  it('SPEC-54: el dibujo que manda la foto; sin él o con otro, ninguno', () => {
+    expect(rules.iconOf({ icon: 'tooth' })).toMatch(/^M168,24/);
+    expect(rules.iconOf({ icon: 'stethoscope' })).toMatch(/^M240,160/);
+    for (const icon of [null, undefined, 'otro', 'toString'])
+      expect(rules.iconOf({ icon })).toBe('');
   });
 
   it('debajo del nombre, las columnas activas; el documento, solo 4 dígitos', () => {
@@ -137,6 +152,96 @@ describe('lo que muestra', () => {
     expect(Array.from(shown, (s) => s.place)).toEqual([
       'Consultorio 2',
       'Consultorio 10',
+    ]);
+  });
+
+  describe('siempre del 1 en adelante (SPEC-51, v2)', () => {
+    const slot = (
+      serviceName: string,
+      officeNumber: number | null,
+      place = `Consultorio ${officeNumber}`,
+      roomId?: string,
+    ): Slot => ({
+      ticketId: place,
+      place,
+      seat: place,
+      serviceName,
+      officeNumber,
+      roomId,
+    });
+    const order = (slots: Slot[]) =>
+      Array.from(rules.called(slots), (s) => s.place.replace(/^\D+ /, ''));
+    const room = [
+      slot('Odontología', 10),
+      slot('Odontología', 5),
+      slot('Consulta externa', 1),
+      slot('Consulta externa', 3),
+      slot('Consulta externa', 2),
+      slot('Consulta externa', 9),
+    ];
+
+    it('por el número de la puerta, sea del servicio que sea; el 4 entra en su sitio', () => {
+      expect(order(room)).toEqual(['1', '2', '3', '5', '9', '10']);
+      expect(order([...room, slot('Pediatría', 4)])).toEqual([
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '9',
+        '10',
+      ]);
+    });
+
+    it('«Consultorio 4B» es el 4; sin número y ventanillas, al final', () => {
+      const shown = rules.called([
+        slot('Admisiones', null, 'Ventanilla 1', 'sala'),
+        slot('Imágenes', null, 'Rayos X 2'),
+        slot('Consulta externa', null, 'Consultorio 4B'),
+        ...room,
+      ]);
+      expect(Array.from(shown, (s) => s.place)).toEqual([
+        'Consultorio 1',
+        'Consultorio 2',
+        'Consultorio 3',
+        'Consultorio 4B',
+        'Consultorio 5',
+        'Consultorio 9',
+        'Consultorio 10',
+        'Rayos X 2',
+        'Ventanilla 1',
+      ]);
+    });
+  });
+
+  it('hasta 5 en una columna y desde 6 en dos; con 1, 2 o 3 la tarjeta mide lo mismo', () => {
+    const shape = (count: number) => {
+      const { cols, rows } = rules.plan(count, 1268, 860, 10.8);
+      return [cols, rows];
+    };
+    expect([1, 2, 3, 5, 6, 7, 10].map(shape)).toEqual([
+      [1, 3],
+      [1, 3],
+      [1, 3],
+      [1, 5],
+      [2, 3],
+      [2, 4],
+      [2, 5],
+    ]);
+  });
+
+  it('un nombre largo va en dos renglones y uno corto no se parte', () => {
+    const long = rules.fitName('MARÍA CAMILA RODRÍGUEZ HERNÁNDEZ', 557, 118);
+    expect(Array.from(long.lines)).toEqual([
+      'MARÍA CAMILA',
+      'RODRÍGUEZ HERNÁNDEZ',
+    ]);
+    // En un renglón quedaba en 24 px.
+    expect(long.size).toBeGreaterThan(40);
+    const short = rules.fitName('ANA PÉREZ', 557, 118);
+    expect(Array.from(short.lines)).toEqual(['ANA PÉREZ']);
+    expect(Array.from(rules.fitName('MONTES', 100, 118).lines)).toEqual([
+      'MONTES',
     ]);
   });
 

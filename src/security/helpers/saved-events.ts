@@ -68,8 +68,6 @@ const SAVE_RULES: Readonly<Record<string, (detail: Detail) => boolean>> = {
   [EVENTS.INTEGRACION_LLAVE_ROTADA]: ALWAYS,
   [EVENTS.INTEGRACION_SECRETO_ROTADO]: ALWAYS,
   [EVENTS.INTEGRACION_WEBHOOK_APAGADO]: ALWAYS,
-  // SPEC-33: quién cambió cómo entra el personal (otra puerta al negocio).
-  [EVENTS.PROVEEDOR_IDENTIDAD_ACTUALIZADO]: ALWAYS,
 };
 
 /** Solo éxitos: un intento fallido no cambió nada que haya que explicar. */

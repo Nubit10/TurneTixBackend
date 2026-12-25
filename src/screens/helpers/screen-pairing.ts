@@ -44,6 +44,7 @@ export const newPairingSecret = () => randomBytes(32).toString('base64url');
  */
 export class SlidingLimit {
   private readonly hits = new Map<string, number[]>();
+  private prunedAt = 0;
 
   constructor(
     private readonly max: number,
@@ -68,8 +69,12 @@ export class SlidingLimit {
     );
     recent.push(now);
     this.hits.set(key, recent);
-    if (this.hits.size > 50_000)
+    // Como mucho una vez por minuto: recorrer 50 000 llaves en cada golpe sería
+    // el mismo problema que se quiere evitar.
+    if (this.hits.size > 50_000 && now - this.prunedAt > 60_000) {
+      this.prunedAt = now;
       for (const [k, list] of this.hits)
         if (list.every((t) => t <= now - this.windowMs)) this.hits.delete(k);
+    }
   }
 }

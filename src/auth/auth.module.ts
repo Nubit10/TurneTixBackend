@@ -4,8 +4,6 @@ import { JwtModule, JwtModuleOptions } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Business } from '../businesses/entities/business.entity';
-import { IdentityProvider } from '../identity-providers/entities/identity-provider.entity';
-import { IdentityVerifierService } from '../identity-providers/identity-verifier.service';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { RevokedSession } from './entities/revoked-session.entity';
@@ -17,12 +15,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
   controllers: [AuthController],
-  providers: [
-    AuthService,
-    JwtStrategy,
-    SessionTokenService,
-    IdentityVerifierService,
-  ],
+  providers: [AuthService, JwtStrategy, SessionTokenService],
   imports: [
     ConfigModule,
     TypeOrmModule.forFeature([
@@ -31,7 +24,6 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       UserAdmissionRoom,
       RevokedSession,
       Business,
-      IdentityProvider,
     ]),
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
@@ -39,16 +31,18 @@ import { JwtStrategy } from './strategies/jwt.strategy';
       inject: [ConfigService],
       useFactory: (configService: ConfigService): JwtModuleOptions => ({
         secret: configService.getOrThrow<string>('JWT_SECRET'),
+        signOptions: { algorithm: 'HS256' },
+        verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
   ],
   exports: [
+    AuthService,
     TypeOrmModule,
     JwtStrategy,
     PassportModule,
     JwtModule,
     SessionTokenService,
-    IdentityVerifierService,
   ],
 })
 export class AuthModule {}

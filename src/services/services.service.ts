@@ -61,9 +61,9 @@ const sharedWithProfessionals = (name: string, count: number) =>
 const hasTickets = (name: string) =>
   `${name} ya tiene turnos registrados, así que no se puede eliminar. Desactívalo para dejar de usarlo sin perder el historial.`;
 const HAS_DESKS =
-  'Es el servicio de admisiones y tiene ventanillas. Bórralas primero en Admisiones.';
+  'Es el servicio de admisiones y tiene ventanillas. Bórralas primero en Ventanillas.';
 const HAS_ACTIVE_DESKS =
-  'Es el servicio de admisiones y tiene ventanillas activas. Desactívalas primero en Admisiones.';
+  'Es el servicio de admisiones y tiene ventanillas activas. Desactívalas primero en Ventanillas.';
 const HAS_SPECIALTIES =
   'Este servicio no se puede borrar porque tiene especialidades.';
 

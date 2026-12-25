@@ -17,7 +17,7 @@ import {
 /**
  * Interceptor global: cupo de mutaciones por persona. Es interceptor y no
  * guard porque corre DESPUÉS de los guards de cada ruta, cuando ya se sabe
- * quién es (`req.user`). Las lecturas no gastan este cupo.
+ * quién es (`req.user`, o `req.doctor` si entró con PIN). Las lecturas no gastan este cupo.
  */
 @Injectable()
 export class PersonThrottleInterceptor implements NestInterceptor {
@@ -30,13 +30,19 @@ export class PersonThrottleInterceptor implements NestInterceptor {
 
   private check(context: ExecutionContext) {
     const http = context.switchToHttp();
-    const request = http.getRequest<Request & { user?: { id?: string } }>();
+    const request = http.getRequest<
+      Request & {
+        user?: { id?: string };
+        doctor?: { professionalId?: string };
+      }
+    >();
     if (!isMutation(request.method)) return;
     if (isLiveChannel(request.originalUrl ?? request.url)) return;
 
     const userId = request.user?.id;
-    if (!userId) return;
-    const wait = waitForPerson(this.limiter, 'user', userId);
+    const id = userId ?? request.doctor?.professionalId;
+    if (!id) return;
+    const wait = waitForPerson(this.limiter, userId ? 'user' : 'doctor', id);
     if (wait !== null)
       throw rejectWithRetryAfter(http.getResponse<Response>(), wait);
   }

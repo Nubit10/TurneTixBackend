@@ -3,7 +3,6 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
-  IsEnum,
   IsIn,
   IsOptional,
   IsString,
@@ -13,7 +12,6 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { AuthSource } from '../../auth/interfaces/auth-source';
 import { ASSIGNABLE_SECTION_KEYS } from '../../auth/interfaces/sections';
 import {
   BUSINESS_ROLES,
@@ -75,12 +73,12 @@ export class CreateUserDto {
       'SPEC-47: admisiones (salas) a las que puede mandar un portero; [] = todas. Con otro rol se ignora',
   })
   @IsOptional()
-  @IsArray({ message: 'Las admisiones deben ser una lista.' })
-  @ArrayUnique({ message: 'Hay admisiones repetidas.' })
-  @ArrayMaxSize(100, { message: 'Demasiadas admisiones.' })
+  @IsArray({ message: 'Las salas deben ser una lista.' })
+  @ArrayUnique({ message: 'Hay salas repetidas.' })
+  @ArrayMaxSize(100, { message: 'Demasiadas salas.' })
   @IsUUID('all', {
     each: true,
-    message: 'Una de las admisiones elegidas no es válida.',
+    message: 'Una de las salas elegidas no es válida.',
   })
   admissionRoomIds?: string[];
 
@@ -101,43 +99,11 @@ export class CreateUserDto {
   @MaxLength(60, { message: 'El área no puede superar 60 caracteres.' })
   area?: string | null;
 
-  @ApiPropertyOptional({
-    enum: AuthSource,
-    description:
-      'SPEC-33: LOCAL (contraseña de DigiTurno, de fábrica) o EXTERNAL (valida con el sistema del negocio; sin contraseña aquí).',
-  })
-  @IsOptional()
-  @IsEnum(AuthSource, {
-    message: 'El inicio de sesión va como LOCAL o EXTERNAL.',
-  })
-  authSource?: AuthSource;
-
-  @ApiPropertyOptional({
-    nullable: true,
-    description:
-      'SPEC-33: el usuario en el sistema del negocio, si no es el mismo de aquí.',
-  })
-  @IsOptional()
-  @ValidateIf((_, value) => value !== null)
-  @IsString({ message: 'El usuario del otro sistema debe ser texto.' })
-  @MinLength(1, { message: 'El usuario del otro sistema está vacío.' })
-  @MaxLength(200, {
-    message: 'El usuario del otro sistema no puede superar 200 caracteres.',
-  })
-  externalUsername?: string | null;
-
-  @ApiPropertyOptional({
-    description:
-      'Entre 8 y 200 caracteres. Obligatoria salvo con authSource EXTERNAL (entonces no va).',
-  })
-  @ValidateIf(
-    (o: CreateUserDto) =>
-      o.authSource !== AuthSource.EXTERNAL || o.password !== undefined,
-  )
+  @ApiProperty({ description: 'Entre 8 y 200 caracteres.' })
   @IsString({ message: 'La contraseña debe ser texto.' })
   @MinLength(8, { message: 'La contraseña debe tener mínimo 8 caracteres.' })
   @MaxLength(200, { message: 'La contraseña es demasiado larga.' })
-  password?: string;
+  password: string;
 
   @ApiPropertyOptional({
     type: [String],

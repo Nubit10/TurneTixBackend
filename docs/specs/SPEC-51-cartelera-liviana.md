@@ -1,6 +1,6 @@
 # SPEC-51 — Cartelera liviana: la pantalla de turnos en el navegador de cualquier televisor
 
-Estado: verificada (2026-12-23, v1; aprobada por el dueño ese día, por escrito). Alcance:
+Estado: verificada (2026-12-23, v2: el orden y el tamaño de las tarjetas cambiaron con la SPEC-52; aprobada por el dueño ese día, por escrito). Alcance:
 `GET /api/tv` y sus dos archivos, y `utcOffset` en la foto de la cartelera. No toca la
 cartelera actual (`/tv` del frontend) ni la app Android.
 
@@ -41,7 +41,7 @@ de prueba sin tocar nada.
    backend (pruebas), en el almacenamiento del navegador.
 2. Muestra **lo mismo que la cartelera**: secciones del diseño del televisor (Turnos,
    Video, Imágenes, encabezado o no), consultorio, nombre y las columnas activas. Solo
-   los turnos llamados, en el orden de los consultorios; el último, resaltado. Sin
+   los turnos llamados, del consultorio 1 en adelante (SPEC-52); el último, resaltado. Sin
    contenido para Video o Imágenes, el logo y el nombre del negocio.
 3. **Voz:** el audio del servidor (SPEC-23), después de la campana si está encendida.
    Cada llamado se dice una vez; repetir vuelve a sonar. Al abrir o reconectar no se

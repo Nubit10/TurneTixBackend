@@ -339,6 +339,7 @@ export class SettingsService {
         volume: voice.volume,
         bell: voice.bell,
         gender: voice.gender,
+        ...(voice.speaker ? { speaker: voice.speaker } : {}),
         speed: voice.speed,
       },
     });
@@ -386,6 +387,7 @@ export class SettingsService {
       return await engine.probe(callText({ ...voice, enabled: true }, slot), {
         speed: voice.speed,
         gender: voice.gender,
+        speaker: voice.speaker,
       });
     } catch (error) {
       if (error instanceof VoiceUnavailable)
@@ -406,6 +408,7 @@ export class SettingsService {
       volume: dto.volume,
       bell: dto.bell,
       gender: dto.gender,
+      speaker: dto.speaker ?? null,
       officePhrase: dto.officePhrase,
       officePhraseByService: dto.officePhraseByService,
       officeSaidAs: dto.officeSaidAs,

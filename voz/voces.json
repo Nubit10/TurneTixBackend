@@ -1,0 +1,30 @@
+[
+  {
+    "id": "sofia",
+    "name": "Sofía",
+    "gender": "female",
+    "description": "Clara, de locutora",
+    "style": "F3"
+  },
+  {
+    "id": "elena",
+    "name": "Elena",
+    "gender": "female",
+    "description": "Natural y serena",
+    "style": "F1*0.5+F2*0.5"
+  },
+  {
+    "id": "mateo",
+    "name": "Mateo",
+    "gender": "male",
+    "description": "De narrador, natural",
+    "style": "M4*0.3+M5*0.5+M1*0.2"
+  },
+  {
+    "id": "andres",
+    "name": "Andrés",
+    "gender": "male",
+    "description": "Suave y cercana",
+    "style": "M4"
+  }
+]

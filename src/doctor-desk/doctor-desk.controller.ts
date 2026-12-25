@@ -21,6 +21,7 @@ import {
   DoctorSessionService,
 } from '../doctor-access/doctor-session.service';
 import type { Request, Response } from 'express';
+import { eventForPerson } from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
 import { DoctorSessionGuard } from '../doctor-access/guards/doctor-session.guard';
 import { TicketStatus } from '../tickets/interfaces/ticket-status';
@@ -67,6 +68,8 @@ export class DoctorDeskController {
       onOpen: this.realtime.watchDoctor(doctor.professionalId, () =>
         this.sessions.stillValid(doctor.sessionId),
       ),
+      adapt: (event) =>
+        eventForPerson(event, { professionalId: doctor.professionalId }),
     });
   }
 

@@ -15,14 +15,13 @@ export const ADMISSIONS_PHRASE = 'admisiones, ventanilla {number}';
 
 export const NOBODY_WAITING = 'No hay personas en espera.';
 export const ROOM_NOT_FOUND = 'La sala indicada no existe.';
-export const ROOM_WITHOUT_DESKS =
-  'Esa sala no tiene ventanillas de admisión activas.';
+export const ROOM_WITHOUT_DESKS = 'Esa sala no tiene ventanillas activas.';
 export const NO_ROOM_WITH_DESKS =
-  'No hay ninguna admisión con ventanillas activas.';
+  'No hay ninguna sala con ventanillas activas.';
 /** SPEC-47, reglas 1 y 2. */
-export const CHOOSE_ADMISSION = 'Elige a qué admisión va.';
+export const CHOOSE_ADMISSION = 'Elige a qué sala va.';
 export const NOT_YOUR_ADMISSION =
-  'No puedes mandar personas a esa admisión. Pide al administrador que te la habilite.';
+  'No puedes mandar personas a esa sala. Pide al administrador que te la habilite.';
 export const DESK_NOT_FOUND = 'La ventanilla indicada no existe.';
 export const DESK_INACTIVE = 'Esa ventanilla está desactivada.';
 export const OTHER_ROOM =
@@ -39,7 +38,7 @@ export const DESK_NUMBER_TAKEN = (n: number) =>
 export const DESK_NAME_TAKEN = (name: string) =>
   `Ya hay un consultorio o ventanilla con el nombre "${name}". Elige otro nombre.`;
 export const ROOM_HAS_DESKS =
-  'Esta sala tiene ventanillas de admisión. Bórralas o desactívalas primero.';
+  'Esta sala tiene ventanillas. Bórralas o desactívalas primero.';
 export const SERVICE_BY_APPOINTMENT = (name: string) =>
   `Ya existe el servicio "${name}" por cita. Cámbiale el nombre o pásalo a turnos sin cita para usarlo en admisiones.`;
 /** SPEC-46: la última ventanilla activa de una sala con gente esperando. */
@@ -60,7 +59,7 @@ export const deskOfOther = (name: string | null) =>
     ? `Esa ventanilla la atiende ${name}. Pide al administrador que te asigne una.`
     : 'Esa ventanilla la atiende otra persona. Pide al administrador que te asigne una.';
 export const yourDeskIs = (name: string) =>
-  `Tu ventanilla es ${name}. Pide al administrador que te la cambie en Admisiones.`;
+  `Tu ventanilla es ${name}. Pide al administrador que te la cambie en Ventanillas.`;
 export const clerkBusyIn = (person: string, desk: string) =>
   `${person} está atendiendo a alguien en ${desk}. Cuando termine podrás cambiarla.`;
 

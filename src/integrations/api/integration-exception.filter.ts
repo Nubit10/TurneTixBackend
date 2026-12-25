@@ -1,12 +1,15 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   Catch,
   ExceptionFilter,
   HttpException,
   Logger,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import type { Request, Response } from 'express';
+import { databaseProblem } from '../../common/helpers/database-problem';
 import { IntegrationError } from '../helpers/integration-error';
 
 /**
@@ -73,17 +76,38 @@ export class IntegrationExceptionFilter implements ExceptionFilter {
  * Global: en /api/v1/integration/* usa el formato de la integración (también
  * para lo que falla antes del controlador, como un JSON roto); en el resto,
  * el filtro normal de Nest.
+ *
+ * Un dato que la base no admite, o una dirección mal escrita, es un 400 y no una
+ * falla del servidor (SPEC-57).
  */
 @Catch()
 export class IntegrationAwareExceptionFilter extends BaseExceptionFilter {
   private readonly integration = new IntegrationExceptionFilter();
 
-  catch(exception: unknown, host: ArgumentsHost) {
+  private readonly log = new Logger('Datos');
+
+  catch(thrown: unknown, host: ArgumentsHost) {
+    const exception = this.blameTheInput(thrown);
     if (host.getType() === 'http') {
       const url = host.switchToHttp().getRequest<Request>().originalUrl ?? '';
       if (url.startsWith('/api/v1/integration/'))
         return this.integration.catch(exception, host);
     }
     return super.catch(exception, host);
+  }
+
+  private blameTheInput(error: unknown): unknown {
+    if (error instanceof HttpException) return error;
+    if (error instanceof URIError)
+      return new BadRequestException('La dirección pedida no es válida.');
+    // Lo lanza el lector del cuerpo, no Nest: sin esto salía como 500 o en inglés.
+    if ((error as { type?: unknown })?.type === 'entity.too.large')
+      return new PayloadTooLargeException(
+        'Se envió demasiada información de una vez.',
+      );
+    const problem = databaseProblem(error);
+    if (!problem) return error;
+    this.log.warn(error instanceof Error ? error.message : String(error));
+    return problem;
   }
 }

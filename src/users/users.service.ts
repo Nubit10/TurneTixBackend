@@ -7,16 +7,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomBytes } from 'node:crypto';
 import { EntityManager, In, Not, Repository } from 'typeorm';
 import { UserAdmissionRoom } from '../auth/entities/user-admission-room.entity';
 import { UserReferralOffice } from '../auth/entities/user-referral-office.entity';
 import { User } from '../auth/entities/user.entity';
-import { hashPassword } from '../auth/helpers/passwords';
+import { OwnPasswordBrake } from '../auth/helpers/own-password-brake';
+import { comparePassword, hashPassword } from '../auth/helpers/passwords';
 import { toPublicUser } from '../auth/helpers/public-user';
-import { AuthSource } from '../auth/interfaces/auth-source';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { IdentityVerifierService } from '../identity-providers/identity-verifier.service';
 import { sectionsOfRole } from '../auth/interfaces/sections';
 import {
   BUSINESS_ROLES,
@@ -29,6 +27,7 @@ import { effectiveNumber } from '../offices/helpers/office-number';
 import { QueueMode } from '../services/interfaces/queue-mode';
 import { Room } from '../rooms/entities/room.entity';
 import { DesksService } from '../admissions/desks.service';
+import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 import { clerkBusyIn } from '../admissions/helpers/admission-rules';
 import { Ticket } from '../tickets/entities/ticket.entity';
 import { OPEN } from '../tickets/helpers/calls';
@@ -36,6 +35,7 @@ import { todayOf } from '../tickets/helpers/out-of-use';
 import { PaginationDto } from '../common/dtos/pagination.dto';
 import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { SecurityEventSignature } from '../security/interfaces/security-events';
+import { RateLimiter } from '../security/helpers/rate-limiter';
 import { SecurityEventsService } from '../security/security-events.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -49,10 +49,11 @@ import {
 import {
   Actor,
   checkCreate,
-  checkKeepsALocalAdmin,
   checkKeepsAnAdmin,
+  checkOwnerAccount,
   checkUpdate,
   Rejection,
+  RequestedChange,
 } from './helpers/permission-policy';
 
 @Injectable()
@@ -63,9 +64,14 @@ export class UsersService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly securityEvents: SecurityEventsService,
-    private readonly identityVerifier: IdentityVerifierService,
     private readonly desks: DesksService,
-  ) {}
+    private readonly planLimits: PlanLimitsService,
+    rateLimiter: RateLimiter,
+  ) {
+    this.ownPassword = new OwnPasswordBrake(rateLimiter);
+  }
+
+  private readonly ownPassword: OwnPasswordBrake;
 
   async findAll(businessId: string, { limit = 50, offset = 0 }: PaginationDto) {
     const users = await this.userRepository.find({
@@ -113,6 +119,7 @@ export class UsersService {
     ip: string | null,
   ) {
     const businessId = this.requireBusiness(actor);
+    await this.planLimits.assertCanCreate(businessId, 'usuarios');
     const sections =
       dto.role === UserRole.ADMIN ? null : (dto.sections ?? null);
     const clerkDesk = dto.role === UserRole.ADMISSIONS ? dto.deskId : undefined;
@@ -145,11 +152,6 @@ export class UsersService {
       this.throwIfRejected(rejection);
     }
     await this.ensureUsernameFree(dto.username);
-    const authSource = dto.authSource ?? AuthSource.LOCAL;
-    const external = authSource === AuthSource.EXTERNAL;
-    await this.checkAuthSource(businessId, authSource, dto);
-    if (!external && dto.password === undefined)
-      throw new BadRequestException('La contraseña es obligatoria.');
 
     let changedRooms: string[] = [];
     try {
@@ -162,11 +164,7 @@ export class UsersService {
         // El portero no guarda lista: lo suyo sale de PORTER_SECTIONS.
         sections: dto.role === UserRole.PORTER ? null : sections,
         roomId,
-        authSource,
-        externalUsername: external ? (dto.externalUsername ?? null) : null,
-        password: external
-          ? await unusablePassword()
-          : await hashPassword(dto.password!),
+        password: await hashPassword(dto.password),
       });
       await this.userRepository.manager.transaction(async (m) => {
         await m.save(user);
@@ -221,15 +219,15 @@ export class UsersService {
       sections,
       password: dto.password,
       isActive: dto.isActive,
-      authSource: dto.authSource,
+      currentPassword: await this.checkOwnPassword(actor, target.id, dto),
     };
 
     const signature = this.signature(actor, ip);
     const accounts = await this.userRepository.find({ where: { businessId } });
     const rejection =
+      checkOwnerAccount(actor, target) ??
       checkUpdate(this.toActor(actor), target, change) ??
-      checkKeepsAnAdmin(target, change, accounts) ??
-      checkKeepsALocalAdmin(target, change, accounts);
+      checkKeepsAnAdmin(target, change, accounts);
     if (rejection) {
       await this.securityEvents.recordMany(
         [rejectedEditNote(target, rejection.reason)],
@@ -254,20 +252,6 @@ export class UsersService {
         throw error;
       }
     }
-
-    // SPEC-33: de dónde valida la contraseña.
-    const resultingSource = dto.authSource ?? target.authSource;
-    await this.checkAuthSource(businessId, resultingSource, dto);
-    const toExternal =
-      target.authSource !== AuthSource.EXTERNAL &&
-      resultingSource === AuthSource.EXTERNAL;
-    const toLocal =
-      target.authSource === AuthSource.EXTERNAL &&
-      resultingSource === AuthSource.LOCAL;
-    if (toLocal && dto.password === undefined)
-      throw new BadRequestException(
-        'Para que entre con contraseña de Turnetix, escribe una contraseña.',
-      );
 
     // SPEC-41: con otro rol se quedan vacíos; sin mandarlos, los que tenía.
     const hadReferrals = (
@@ -326,15 +310,6 @@ export class UsersService {
     delete target.room;
     if (dto.isActive !== undefined) target.isActive = dto.isActive;
     await this.ensureNotAttending(before, target);
-    target.authSource = resultingSource;
-    if (resultingSource === AuthSource.LOCAL) target.externalUsername = null;
-    else if (dto.externalUsername !== undefined)
-      target.externalUsername = dto.externalUsername;
-    if (toExternal) {
-      // DigiTurno deja de tener contraseña para ella; las sesiones abiertas caen.
-      target.password = await unusablePassword();
-      target.credentialsVersion++;
-    }
     if (dto.password !== undefined) {
       target.password = await hashPassword(dto.password);
       // Las sesiones abiertas de esa cuenta dejan de valer.
@@ -404,31 +379,25 @@ export class UsersService {
     }));
   }
 
-  /**
-   * SPEC-33: una cuenta EXTERNAL no lleva contraseña de aquí y necesita el
-   * proveedor del negocio configurado; una LOCAL no lleva usuario externo.
-   */
-  private async checkAuthSource(
-    businessId: string,
-    source: AuthSource,
-    dto: { password?: string; externalUsername?: string | null },
-  ) {
-    if (source === AuthSource.LOCAL) {
-      if (dto.externalUsername)
-        throw new BadRequestException(
-          'El usuario del otro sistema solo aplica a cuentas que entran con el sistema del negocio.',
-        );
-      return;
-    }
-    const provider = await this.identityVerifier.findOf(businessId);
-    if (!provider)
-      throw new BadRequestException(
-        'Primero configura el inicio de sesión con el sistema del negocio (Integraciones → Inicio de sesión).',
-      );
-    if (dto.password !== undefined)
-      throw new BadRequestException(
-        `Esta cuenta entra con ${provider.displayName}: no lleva contraseña de Turnetix.`,
-      );
+  /** SPEC-54: si quien cambia SU contraseña escribió bien la actual. */
+  private async checkOwnPassword(
+    actor: AuthenticatedUser,
+    targetId: string,
+    dto: UpdateUserDto,
+  ): Promise<RequestedChange['currentPassword']> {
+    if (actor.id !== targetId || dto.password === undefined) return undefined;
+    if (!dto.currentPassword) return 'missing';
+    this.ownPassword.check(actor.id);
+    const account = await this.userRepository.findOne({
+      where: { id: targetId },
+      select: { id: true, password: true },
+    });
+    const ok =
+      !!account?.password &&
+      (await comparePassword(dto.currentPassword, account.password));
+    if (ok) this.ownPassword.succeeded(actor.id);
+    else this.ownPassword.failed(actor.id);
+    return ok ? 'ok' : 'wrong';
   }
 
   /** Usuario → sus consultorios (SPEC-41), por nombre. */
@@ -515,7 +484,7 @@ export class UsersService {
     });
     if (found !== roomIds.length)
       throw new BadRequestException(
-        'Una de las admisiones elegidas no existe. Recarga la página.',
+        'Una de las salas elegidas no existe. Recarga la página.',
       );
     return roomIds;
   }
@@ -670,8 +639,3 @@ const toReferralOffice = (o: Office) => ({
   name: o.name,
   number: effectiveNumber(o),
 });
-
-/** Un hash de una contraseña al azar que nadie conoce (cuentas EXTERNAL). */
-async function unusablePassword(): Promise<string> {
-  return hashPassword(randomBytes(32).toString('base64url'));
-}

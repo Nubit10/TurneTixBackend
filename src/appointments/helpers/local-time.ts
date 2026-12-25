@@ -60,8 +60,36 @@ function partsOf(instant: Date, timeZone: string) {
   >;
 }
 
+/**
+ * Un cambio de horario cae siempre en un cuarto de hora: dentro de uno, el
+ * desfase no cambia y se calcula una sola vez. `Intl` cuesta unos 5 µs por
+ * fecha y un informe de tres meses convierte 40 000 (SPEC-57).
+ */
+const SLICE_MS = 15 * 60_000;
+const MAX_SLICES = 20_000;
+const offsets = new Map<string, number>();
+
+function cachedOffsetMs(instant: number, timeZone: string): number {
+  const slice = Math.floor(instant / SLICE_MS);
+  const key = `${timeZone}|${slice}`;
+  let offset = offsets.get(key);
+  if (offset === undefined) {
+    offset = offsetMs(slice * SLICE_MS, timeZone);
+    if (offsets.size >= MAX_SLICES) offsets.clear();
+    offsets.set(key, offset);
+  }
+  return offset;
+}
+
 /** El día y la hora que marca el reloj del negocio en ese instante. */
 export function wallClockOf(instant: Date, timeZone: string): WallClock {
+  const year = instant.getUTCFullYear();
+  if (year > 1950 && year < 9000) {
+    const local =
+      instant.getTime() + cachedOffsetMs(instant.getTime(), timeZone);
+    const iso = new Date(local).toISOString();
+    return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+  }
   const p = partsOf(instant, timeZone);
   return {
     date: `${p.year}-${p.month}-${p.day}`,

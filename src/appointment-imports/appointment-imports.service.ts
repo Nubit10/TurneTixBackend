@@ -59,7 +59,8 @@ import {
   purgeSummary,
   retentionLimit,
 } from './helpers/purge';
-import { NEW_FORMAT, readReportFile } from './helpers/report-file';
+import { MAX_ROWS, NEW_FORMAT } from './helpers/report-file';
+import { readReportApart } from './helpers/report-reader';
 import { SALUD_PLUS } from './helpers/report-format';
 import {
   errorsToStore,
@@ -70,7 +71,7 @@ import {
 import { Shift } from '../professionals/interfaces/shift';
 
 /** Cuántas citas se aceptan de una vez (monolito: `MAXIMO_FILAS`). */
-export const MAX_ROWS = 20_000;
+
 /** Filas por INSERT: lejos del tope de parámetros de Postgres. */
 const INSERT_CHUNK = 1_000;
 
@@ -86,8 +87,7 @@ const ONLY_ADMIN =
   'Solo el administrador puede configurar un formato de carga.';
 const UNRESOLVED =
   'No se pudo asignar al médico o al servicio. Vuelve a subir el archivo; si se repite, avisa a sistemas.';
-const tooManyRows = (n: number) =>
-  `El archivo trae ${n} citas, más de las ${MAX_ROWS} que se cargan de una vez. Súbelo por días.`;
+const TOO_MANY_ROWS = `El archivo trae más de ${MAX_ROWS} citas, lo máximo que se carga de una vez. Súbelo por días.`;
 const CONFIRMATION_MISMATCH = 'La fecha escrita no coincide con la del límite.';
 
 /** Cuántas filas de muestra lleva la vista previa. */
@@ -344,7 +344,7 @@ export class AppointmentImportsService {
     timeZone: string,
     chosen: ReportFormat | undefined,
   ) {
-    const read = await readReportFile(file.data, timeZone, {
+    const read = await readReportApart(file.data, timeZone, {
       chosen,
       saved: chosen ? [] : await this.formats.ofBusiness(businessId),
     });
@@ -380,7 +380,7 @@ export class AppointmentImportsService {
       throw new BadRequestException(read.errors[0]?.reason ?? NO_APPOINTMENTS);
     }
     if (read.rows.length > MAX_ROWS)
-      throw new BadRequestException(tooManyRows(read.rows.length));
+      throw new BadRequestException(TOO_MANY_ROWS);
 
     // Antes de tocar el catálogo: si no confirma, no queda ni un médico creado.
     const past = read.dates.filter((d) => d < today);

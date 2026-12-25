@@ -17,6 +17,7 @@ import { BusinessMedia } from '../media/entities/business-media.entity';
 import { MediaKind } from '../media/interfaces/media-kind';
 import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
+import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Room } from '../rooms/entities/room.entity';
 import {
@@ -94,7 +95,7 @@ export const DEVICE_NOT_FOUND =
   'Ese dispositivo ya no está vinculado. Vuelve a cargar la lista.';
 export const TOO_MANY_DEVICES = `Este televisor ya tiene ${MAX_DEVICES_PER_SCREEN} dispositivos. Desvincula uno para agregar otro.`;
 const DESK_AS_OFFICE =
-  'Uno de los elegidos es de Admisiones: sus ventanillas salen en el televisor al mostrar Admisiones.';
+  'Uno de los elegidos es una ventanilla: sale en el televisor al mostrar ventanillas.';
 const NOTHING_TO_CHANGE_DEVICE = 'Indica qué quieres cambiar del dispositivo.';
 const repeatedDeviceName = (name: string) =>
   `Este televisor ya tiene un dispositivo llamado "${sanitizeName(name)}".`;
@@ -178,6 +179,7 @@ export class ScreensService {
     private readonly securityEvents: SecurityEventsService,
     private readonly realtime: RealtimeService,
     private readonly filter: ScreenFilterService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   // --- El panel ---
@@ -203,6 +205,7 @@ export class ScreensService {
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
+    await this.planLimits.assertCanCreate(businessId, 'televisores');
     await this.roomOf(this.dataSource.manager, businessId, roomId);
     if ((await this.screenRepository.countBy({ businessId })) >= MAX_SCREENS)
       throw new BadRequestException(TOO_MANY_SCREENS);
@@ -441,6 +444,12 @@ export class ScreensService {
     );
   }
 
+  /** SPEC-56: 403 con el plazo de pago terminado; 400 con los televisores del plan completos. */
+  async ensurePlanAllowsDevice(businessId: string, m?: EntityManager) {
+    await this.planLimits.assertCanCreate(businessId, 'televisores');
+    await this.planLimits.assertScreenFree(businessId, m);
+  }
+
   /** 400 si el televisor ya tiene todos sus aparatos (D4). */
   async ensureRoomForDevice(screenId: string) {
     const count = await this.dataSource.manager.countBy(ScreenDevice, {
@@ -465,6 +474,8 @@ export class ScreensService {
     },
   ): Promise<ScreenDevice> {
     const device = await this.dataSource.transaction(async (m) => {
+      await this.planLimits.lockSite(m, screen.businessId);
+      await this.ensurePlanAllowsDevice(screen.businessId, m);
       await m.findOne(Screen, {
         where: { id: screen.id },
         lock: { mode: 'pessimistic_write' },

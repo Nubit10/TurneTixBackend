@@ -12,7 +12,10 @@ import { AppointmentStatus } from '../appointments/interfaces/appointment-status
 import { Business } from '../businesses/entities/business.entity';
 import { currentFor } from '../common/helpers/catalog-name';
 import { Office } from '../offices/entities/office.entity';
-import { effectiveNumber } from '../offices/helpers/office-number';
+import {
+  effectiveNumber,
+  officeOnScreen,
+} from '../offices/helpers/office-number';
 import { ProfessionalProgram } from '../professionals/entities/professional-program.entity';
 import { ProfessionalSpecialty } from '../professionals/entities/professional-specialty.entity';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -37,7 +40,6 @@ import { TicketStatus } from '../tickets/interfaces/ticket-status';
 import {
   activeColumns,
   type BoardColumn,
-  needs,
   shows,
 } from './helpers/board-columns';
 import { type BoardSlot, buildPhoto } from './helpers/board-photo';
@@ -69,7 +71,8 @@ interface Loaded {
   named: ReadonlySet<string>;
   /** SPEC-36: las ventanillas de admisión (su voz dice siempre el nombre). */
   deskSeats: Set<string>;
-  /** Para precalentar (SPEC-23): el día y lo que la voz dice del médico. */
+  /** Para precalentar (SPEC-23 y SPEC-53). */
+  places: PlacesOfDay;
   today: string;
   timeZone: string;
   serviceNames: Map<string, string>;
@@ -82,10 +85,57 @@ export interface SpokenText {
   text: string;
   speed: number;
   gender: VoiceSettings['gender'];
+  speaker: VoiceSettings['speaker'];
 }
+
+/** Lo que falta para decir un llamado que todavía no se hace. */
+interface PlacesOfDay {
+  offices: Office[];
+  shared: ReadonlySet<string>;
+  /** Ventanilla de admisión → su sala. */
+  deskRooms: ReadonlyMap<string, string>;
+  /** Médico → su nombre y el consultorio desde el que atiende hoy. */
+  doctors: ReadonlyMap<string, { name: string; officeId: string | null }>;
+}
+
+/**
+ * Una fila que llaman varias ventanillas: no se sabe cuál lo hará, y se prepara
+ * a los primeros en cada una.
+ */
+const AHEAD_PER_DESK = 4;
+const DESKS_AHEAD = 6;
 
 const onlyOne = (list?: readonly string[]) =>
   list && list.length === 1 ? list[0] : null;
+
+/** Lo que dirá la voz si llaman a esa persona desde ese consultorio (SPEC-53). */
+function textFrom(loaded: Loaded, office: Office, ticket: Ticket): string {
+  const { places, programs, specialties } = loaded;
+  const isDesk = places.deskRooms.has(office.id);
+  const voice = isDesk ? deskVoice(loaded.voice) : loaded.voice;
+  const doctorId = ticket.professionalId;
+  const shown = officeOnScreen(office);
+  return callText(voice, {
+    seat: seatOf(office.id, doctorId),
+    officeId: office.id,
+    officeName: shown.name,
+    officeNumber: shown.number,
+    placeByName: places.shared.has(office.id),
+    namedOnScreen: loaded.named.has(office.id),
+    serviceId: ticket.serviceId,
+    serviceName: loaded.serviceNames.get(ticket.serviceId) ?? '',
+    professionalName: doctorId
+      ? (places.doctors.get(doctorId)?.name ?? null)
+      : null,
+    ticketId: ticket.id,
+    timesCalled: 0,
+    calledAt: null,
+    patientName: voiceSays(voice, 'patient') ? ticket.patientName : null,
+    patientFirstName: ticket.patientFirstName,
+    program: doctorId ? onlyOne(programs.get(doctorId)) : null,
+    specialty: doctorId ? onlyOne(specialties.get(doctorId)) : null,
+  });
+}
 
 /**
  * La foto de la cartelera del día (SPEC-19): qué consultorios se ven, quién
@@ -102,9 +152,11 @@ export class BoardService implements OnModuleDestroy {
     private readonly settings: SettingsService,
     realtime: RealtimeService,
   ) {
-    this.stopListening = realtime.onPublish((businessId) =>
-      this.cache.invalidate(businessId),
-    );
+    this.stopListening = realtime.onPublish((businessId, events) => {
+      // Un mensaje de soporte no cambia nada de la cartelera (SPEC-55).
+      if (events.some((e) => e.type !== 'support.changed'))
+        this.cache.invalidate(businessId);
+    });
   }
 
   onModuleDestroy() {
@@ -179,56 +231,62 @@ export class BoardService implements OnModuleDestroy {
   }
 
   /**
-   * SPEC-23 (reglas 8 y 9): lo que se diría al llamar a los primeros `limit`
-   * de la fila de un médico desde el consultorio que tiene hoy en la
-   * cartelera. El mismo `callText` que el llamado: mismo texto, mismo audio.
-   * Sin casilla del médico (no atiende hoy, consultorio fuera de uso), nada.
+   * SPEC-53: lo que se diría al llamar a cada persona que espera hoy, desde el
+   * consultorio o la ventanilla que le toca; primero, los que siguen en cada
+   * fila. Es el mismo texto del llamado: mismo texto, mismo audio.
    */
-  async upcomingVoices(
-    businessId: string,
-    professionalId: string,
-    limit: number,
-  ): Promise<SpokenText[]> {
+  async upcomingVoices(businessId: string): Promise<SpokenText[]> {
     const loaded = await this.cache.get(businessId, () =>
       this.load(businessId),
     );
-    const { voice } = loaded;
-    if (!voice.enabled) return [];
-    const mine = loaded.photo.slots.filter(
-      (s) => s.professionalId === professionalId,
-    );
-    const slot = mine.find((s) => s.ticketId) ?? mine[0];
-    if (!slot) return [];
+    if (!loaded.voice.enabled) return [];
     const waiting = await this.manager.find(Ticket, {
       where: {
         businessId,
-        professionalId,
         date: loaded.today,
         status: TicketStatus.WAITING,
       },
     });
-    const says = (piece: Parameters<typeof voiceSays>[1]) =>
-      voiceSays(voice, piece);
-    return waiting
-      .sort(ticketOrder)
-      .slice(0, limit)
-      .map((t) => ({
-        text: callText(voice, {
-          ...slot,
-          serviceName:
-            loaded.serviceNames.get(slot.serviceId) ?? slot.serviceName,
-          namedOnScreen: loaded.named.has(slot.officeId),
-          ticketId: t.id,
-          timesCalled: 0,
-          calledAt: null,
-          patientName: says('patient') ? t.patientName : null,
-          patientFirstName: t.patientFirstName,
-          program: onlyOne(loaded.programs.get(professionalId)),
-          specialty: onlyOne(loaded.specialties.get(professionalId)),
-        }),
-        speed: voice.speed,
-        gender: voice.gender,
-      }));
+    const queues = new Map<string, Ticket[]>();
+    for (const ticket of waiting.sort(ticketOrder)) {
+      const key = ticket.professionalId ?? ticket.roomId ?? ticket.serviceId;
+      queues.set(key, [...(queues.get(key) ?? []), ticket]);
+    }
+    const spoken: Array<{ position: number; text: string }> = [];
+    for (const queue of queues.values())
+      queue.forEach((ticket, position) =>
+        this.placesFor(loaded, ticket, position).forEach((office) =>
+          spoken.push({ position, text: textFrom(loaded, office, ticket) }),
+        ),
+      );
+    const { speed, gender, speaker } = loaded.voice;
+    return spoken
+      .sort((a, b) => a.position - b.position)
+      .map(({ text }) => ({ text, speed, gender, speaker }));
+  }
+
+  /** Desde dónde lo pueden llamar. */
+  private placesFor(
+    { photo, places }: Loaded,
+    ticket: Ticket,
+    position: number,
+  ): Office[] {
+    const doctorId = ticket.professionalId;
+    if (doctorId) {
+      // Si ya llamó hoy, desde ahí mismo.
+      const officeId =
+        photo.slots.find((s) => s.professionalId === doctorId && s.ticketId)
+          ?.officeId ?? places.doctors.get(doctorId)?.officeId;
+      return places.offices.filter((o) => o.id === officeId);
+    }
+    if (position >= AHEAD_PER_DESK) return [];
+    return places.offices
+      .filter((o) =>
+        ticket.roomId
+          ? places.deskRooms.get(o.id) === ticket.roomId
+          : places.shared.has(o.id) && o.serviceId === ticket.serviceId,
+      )
+      .slice(0, DESKS_AHEAD);
   }
 
   private async load(businessId: string): Promise<Loaded> {
@@ -309,10 +367,10 @@ export class BoardService implements OnModuleDestroy {
       : new Map<string, string>();
 
     const [programs, specialties] = await Promise.all([
-      needs(columns, 'program') || voiceSays(voice, 'program')
+      shows(columns, 'program') || voiceSays(voice, 'program')
         ? this.programsOf(businessId)
         : new Map<string, string[]>(),
-      needs(columns, 'specialty') || voiceSays(voice, 'specialty')
+      shows(columns, 'specialty') || voiceSays(voice, 'specialty')
         ? this.specialtiesOf(businessId)
         : new Map<string, string[]>(),
     ]);
@@ -393,6 +451,17 @@ export class BoardService implements OnModuleDestroy {
       }
 
     return {
+      places: {
+        offices: inUse,
+        shared,
+        deskRooms,
+        doctors: new Map(
+          doctors.map(({ professional: p }) => [
+            p.id,
+            { name: p.name, officeId: p.officeId },
+          ]),
+        ),
+      },
       voice,
       voiceInputs,
       named,

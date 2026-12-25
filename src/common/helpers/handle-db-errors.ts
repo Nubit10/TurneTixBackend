@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
+import { databaseProblem } from './database-problem';
 
 interface DatabaseError {
   code?: string;
@@ -12,7 +13,7 @@ interface DatabaseError {
 
 /**
  * Traduce errores de PostgreSQL a excepciones HTTP.
- * 23505 = violación de unicidad.
+ * 23505 = violación de unicidad. Un dato que la base no admite es un 400 (SPEC-57).
  */
 export function handleDBErrors(error: unknown, logger: Logger): never {
   // Una regla rechazada dentro de la transacción ya trae su mensaje.
@@ -21,6 +22,12 @@ export function handleDBErrors(error: unknown, logger: Logger): never {
 
   if (dbError?.code === '23505') {
     throw new BadRequestException(dbError.detail ?? 'El registro ya existe.');
+  }
+
+  const problem = databaseProblem(error);
+  if (problem) {
+    logger.warn(error instanceof Error ? error.message : String(error));
+    throw problem;
   }
 
   logger.error(error);

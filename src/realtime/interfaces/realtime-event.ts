@@ -58,6 +58,8 @@ export interface CallVoice {
   volume: number;
   bell: boolean;
   gender: 'female' | 'male';
+  /** SPEC-53: la voz elegida del servidor; el televisor solo la nota en el audio. */
+  speaker?: string;
   speed: number;
 }
 
@@ -107,7 +109,38 @@ export type RealtimeEvent =
       status: 'ok' | 'failed' | 'stopped';
       failures: number;
       message: string | null;
+    }
+  /**
+   * SPEC-55: cambió un ticket de soporte. Llega al dueño, a la persona que lo
+   * abrió y a los administradores de su institución (`eventForPerson`), nunca a
+   * los televisores. Dice qué pasó, no lo que se escribió.
+   */
+  | {
+      type: 'support.changed';
+      ticketId: string;
+      change: SupportChange;
+      userId: string | null;
+      professionalId: string | null;
     };
+
+export type SupportChange =
+  'created' | 'asked' | 'answered' | 'priority' | 'closed';
+
+/** El canal del dueño (SPEC-55): no es de ningún negocio. */
+export const PLATFORM_CHANNEL = 'platform';
+
+/** El soporte de otra persona del negocio no le llega a esta conexión. */
+export function eventForPerson(
+  event: RealtimeEvent,
+  person: { userId?: string; professionalId?: string; seesAll?: boolean },
+): RealtimeEvent | null {
+  if (event.type !== 'support.changed' || person.seesAll) return event;
+  const mine = person.userId
+    ? event.userId === person.userId
+    : person.professionalId !== undefined &&
+      event.professionalId === person.professionalId;
+  return mine ? event : null;
+}
 
 export type ControlMessage =
   | { type: 'heartbeat' }

@@ -21,9 +21,9 @@ import {
   type Abbreviation,
   type BoardColumn,
   patientDataFor,
-  serviceShowIn,
   shows,
 } from './board-columns';
+import { placeIcon, type PlaceIcon } from './place-icon';
 
 export interface BoardSlot {
   officeId: string;
@@ -42,6 +42,8 @@ export interface BoardSlot {
   publicName: string | null;
   /** SPEC-39 (D2): a dónde va: el nombre del consultorio, módulo o ventanilla. */
   place: string;
+  /** SPEC-54: el dibujo del lugar; `null` en una ventanilla. */
+  icon: PlaceIcon | null;
   /** SPEC-42: siempre que haya alguien llamado (null: turno viejo sin nombre). */
   patientName?: string | null;
   documentLast4?: string;
@@ -242,28 +244,33 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
       ? onlyOne(input.specialties.get(professionalId))
       : null,
   });
-  const serviceLabel = (
-    officeId: string,
-    serviceId: string,
-    professionalId: string | null,
-  ) => {
-    const plain = abbreviate(
-      input.serviceNames.get(serviceId) ?? '',
-      input.abbreviations,
-    );
-    const show = serviceShowIn(columns, officeId);
-    if (!show) return plain;
-    const { program, specialty } = catalogOf(professionalId);
-    if (show === 'program') return program ?? plain;
-    if (show === 'specialty') return specialty ?? plain;
-    return program ?? specialty ?? plain;
-  };
+  const serviceNameOf = (serviceId: string) =>
+    input.serviceNames.get(serviceId) ?? '';
+  // SPEC-52: el programa y la especialidad, con la abreviatura de Ajustes.
   const doctorFields = (professionalId: string | null) => {
     const { program, specialty } = catalogOf(professionalId);
     return {
-      ...(shows(columns, 'program') && program ? { program } : {}),
-      ...(shows(columns, 'specialty') && specialty ? { specialty } : {}),
+      ...(shows(columns, 'program') && program
+        ? { program: abbreviate(program, input.abbreviations) }
+        : {}),
+      ...(shows(columns, 'specialty') && specialty
+        ? { specialty: abbreviate(specialty, input.abbreviations) }
+        : {}),
     };
+  };
+
+  const iconOf = (
+    office: PhotoOffice,
+    serviceName: string,
+    professionalId: string | null,
+  ) => {
+    const { program, specialty } = catalogOf(professionalId);
+    const isCounter =
+      Boolean(roomOf(office.id)) || !!input.sharedOffices?.has(office.id);
+    return placeIcon(
+      [serviceName, office.name, office.screenName, program, specialty],
+      isCounter,
+    );
   };
 
   return offices.flatMap((office): BoardSlot[] => {
@@ -281,15 +288,16 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
         publicName: publicName(call.patientName, call.patientFirstName),
         seat: seatOf(office.id, call.professionalId),
         serviceId: call.serviceId,
-        serviceName: serviceLabel(
-          office.id,
-          call.serviceId,
-          call.professionalId,
-        ),
+        serviceName: serviceNameOf(call.serviceId),
         professionalId: call.professionalId,
         professionalName: call.professionalId
           ? (nameOf.get(call.professionalId) ?? null)
           : null,
+        icon: iconOf(
+          office,
+          serviceNameOf(call.serviceId),
+          call.professionalId,
+        ),
         ticketId: call.id,
         calledAt: call.calledAt.toISOString(),
         timesCalled: call.timesCalled,
@@ -318,9 +326,10 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
         publicName: null,
         seat: office.id,
         serviceId,
-        serviceName: serviceLabel(office.id, serviceId, doctor?.id ?? null),
+        serviceName: serviceNameOf(serviceId),
         professionalId: doctor?.id ?? null,
         professionalName: doctor?.name ?? null,
+        icon: iconOf(office, serviceNameOf(serviceId), doctor?.id ?? null),
         ticketId: null,
         calledAt: null,
         timesCalled: 0,

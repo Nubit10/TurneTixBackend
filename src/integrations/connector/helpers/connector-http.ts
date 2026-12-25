@@ -1,9 +1,15 @@
 /**
  * Las peticiones del conector a SU sistema (SPEC-34, regla 4): http(s)
- * pública (en dev también la propia máquina), sin seguir redirecciones,
+ * pública (en dev también la propia máquina) revisada al conectar, sin seguir redirecciones,
  * 30 s como mucho y 20 MB de respuesta como mucho.
  */
-import { resolvesToPublic } from '../../helpers/webhook-url';
+import {
+  outgoingRequest,
+  OutgoingTimeout,
+  OutgoingTooBig,
+  type OutgoingResponse,
+} from '../../../common/helpers/outgoing-request';
+import { InternalAddressError } from '../../../common/helpers/private-network';
 
 export const CONNECTOR_TIMEOUT_MS = 30_000;
 export const CONNECTOR_MAX_BYTES = 20 * 1024 * 1024;
@@ -39,17 +45,11 @@ export async function callJson(
   }
   if (url.protocol !== 'https:' && !(dev && url.protocol === 'http:'))
     throw new ConnectorFailure('La URL tiene que ser https://.');
-  if (!(await resolvesToPublic(url.toString(), dev)))
-    throw new ConnectorFailure(
-      'La URL resuelve a una dirección interna: no se puede usar.',
-    );
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CONNECTOR_TIMEOUT_MS);
+  let response: OutgoingResponse;
   try {
-    const response = await fetch(url, {
+    response = await outgoingRequest({
       method: call.method,
-      redirect: 'manual',
-      signal: controller.signal,
+      url,
       headers: {
         Accept: 'application/json',
         'User-Agent': 'DigiTurno-Conector/1',
@@ -62,64 +62,45 @@ export async function callJson(
           : {}),
         ...call.headers,
       },
-      body: call.body ?? undefined,
+      body: call.body,
+      timeoutMs: CONNECTOR_TIMEOUT_MS,
+      maxBytes: CONNECTOR_MAX_BYTES,
+      allowPrivate: dev,
     });
-    if (response.status >= 300 && response.status < 400) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new ConnectorFailure(
-        `Respondió ${response.status} (redirección): Turnetix no sigue redirecciones. Pon la URL final.`,
-        response.status,
-      );
-    }
-    const text = await readLimited(response);
-    if (response.status < 200 || response.status >= 300)
-      throw new ConnectorFailure(
-        response.status === 401 || response.status === 403
-          ? `Respondió ${response.status}: revisa las credenciales.`
-          : `Respondió ${response.status}.`,
-        response.status,
-      );
-    try {
-      return { status: response.status, json: JSON.parse(text) as unknown };
-    } catch {
-      throw new ConnectorFailure(
-        'La respuesta no es JSON (por ahora solo se lee JSON).',
-        response.status,
-      );
-    }
   } catch (error) {
-    if (error instanceof ConnectorFailure) throw error;
-    if ((error as Error)?.name === 'AbortError')
+    if (error instanceof InternalAddressError)
+      throw new ConnectorFailure(
+        'La URL resuelve a una dirección interna: no se puede usar.',
+      );
+    if (error instanceof OutgoingTimeout)
       throw new ConnectorFailure(
         `No respondió en ${CONNECTOR_TIMEOUT_MS / 1000} s.`,
       );
+    if (error instanceof OutgoingTooBig)
+      throw new ConnectorFailure('La respuesta pasa de 20 MB.');
     throw new ConnectorFailure(
       `No se pudo conectar: ${(error as Error)?.message ?? String(error)}`,
     );
-  } finally {
-    clearTimeout(timer);
   }
-}
-
-async function readLimited(response: Response): Promise<string> {
-  const declared = Number(response.headers.get('content-length') ?? 0);
-  if (declared > CONNECTOR_MAX_BYTES) {
-    void response.body?.cancel().catch(() => undefined);
-    throw new ConnectorFailure('La respuesta pasa de 20 MB.');
+  const { status } = response;
+  if (status >= 300 && status < 400)
+    throw new ConnectorFailure(
+      `Respondió ${status} (redirección): Turnetix no sigue redirecciones. Pon la URL final.`,
+      status,
+    );
+  if (status < 200 || status >= 300)
+    throw new ConnectorFailure(
+      status === 401 || status === 403
+        ? `Respondió ${status}: revisa las credenciales.`
+        : `Respondió ${status}.`,
+      status,
+    );
+  try {
+    return { status, json: JSON.parse(response.text) as unknown };
+  } catch {
+    throw new ConnectorFailure(
+      'La respuesta no es JSON (por ahora solo se lee JSON).',
+      status,
+    );
   }
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > CONNECTOR_MAX_BYTES) {
-      void reader.cancel().catch(() => undefined);
-      throw new ConnectorFailure('La respuesta pasa de 20 MB.');
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString('utf8');
 }

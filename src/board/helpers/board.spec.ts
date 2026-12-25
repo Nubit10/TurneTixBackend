@@ -6,7 +6,6 @@ import {
   type BoardColumn,
   columnsProblem,
   INITIAL_COLUMNS,
-  needs,
   patientDataFor,
   storedAbbreviations,
   storedColumns,
@@ -17,6 +16,7 @@ import {
   labelDoctor,
   type PhotoInput,
 } from './board-photo';
+import { placeIcon } from './place-icon';
 
 const HOURS = {
   morningStart: '07:00',
@@ -132,6 +132,36 @@ describe('casillas', () => {
     expect(slot).not.toHaveProperty('patientName');
   });
 
+  it('SPEC-54: diente en odontología, fonendoscopio en las demás consultas', () => {
+    const icons = (over: Partial<PhotoInput>) =>
+      Object.fromEntries(
+        buildPhoto(input(over)).map((s) => [s.officeId, s.icon]),
+      );
+    expect(icons({})).toEqual({
+      o1: 'stethoscope',
+      o2: 'stethoscope',
+      o3: 'stethoscope',
+    });
+    expect(
+      icons({
+        programs: new Map([['eva', ['Salud oral']]]),
+        sharedOffices: new Set(['o2']),
+      }),
+    ).toEqual({ o1: 'stethoscope', o3: 'tooth', o2: null });
+    expect(
+      icons({
+        serviceNames: new Map([['s', 'ODONTOLOGÍA']]),
+        deskRooms: new Map([['o1', 'r1']]),
+      }),
+    ).toEqual({ o1: null, o3: 'tooth', o2: 'tooth' });
+    expect(placeIcon(['Consulta externa', 'CONS 01 - ODONT.'], false)).toBe(
+      'tooth',
+    );
+    expect(placeIcon(['Pediatría', null, undefined], false)).toBe(
+      'stethoscope',
+    );
+  });
+
   it('SPEC-43: con nombre en pantalla, ese y sin número; el orden no cambia', () => {
     const base = input();
     const offices = base.offices.map((o) =>
@@ -215,32 +245,32 @@ describe('casillas', () => {
     expect(calledSlot(null)).toBeNull();
   });
 
-  it('abreviatura y programa del médico en la columna Servicio', () => {
-    const columns: BoardColumn[] = [
-      {
-        ...col('service'),
-        show: 'programOrSpecialty',
-        showByOffice: { o3: 'service' },
-      },
-      col('program'),
-    ];
+  it('SPEC-52: el servicio siempre completo; el programa y la especialidad, abreviados', () => {
     const slots = buildPhoto(
       input({
-        columns,
-        abbreviations: [{ name: 'CONSULTA EXTERNA', short: 'C. EXT.' }],
+        // Lo que un negocio dejó guardado antes de retirar la columna.
+        columns: [
+          { ...col('service'), show: 'programOrSpecialty' },
+          col('program'),
+          col('specialty'),
+        ],
+        abbreviations: [
+          { name: 'CONSULTA EXTERNA', short: 'C. EXT.' },
+          { name: 'Crecimiento y desarrollo', short: 'CyD' },
+          { name: 'PEDIATRIA', short: 'PED.' },
+        ],
         programs: new Map([
-          ['ana', ['PYM']],
-          ['eva', ['PYM']],
+          ['ana', ['Crecimiento y desarrollo']],
           ['luis', ['A', 'B']],
         ]),
         specialties: new Map([['luis', ['Pediatría']]]),
       }),
     );
     const by = new Map(slots.map((s) => [s.officeId, s]));
-    expect(by.get('o1')).toMatchObject({ serviceName: 'PYM', program: 'PYM' });
-    expect(by.get('o2')?.serviceName).toBe('Pediatría');
+    for (const slot of slots) expect(slot.serviceName).toBe('Consulta externa');
+    expect(by.get('o1')?.program).toBe('CyD');
     expect(by.get('o2')).not.toHaveProperty('program');
-    expect(by.get('o3')?.serviceName).toBe('C. EXT.');
+    expect(by.get('o2')?.specialty).toBe('PED.');
   });
 });
 
@@ -366,15 +396,13 @@ describe('ajustes de la cartelera', () => {
     ).toEqual([{ field: 'office', title: 'N.º', active: true }]);
   });
 
-  it('qué datos del médico hacen falta', () => {
-    expect(needs([col('service')], 'program')).toBe(false);
-    expect(
-      needs(
-        [{ ...col('service'), showByOffice: { o1: 'programOrSpecialty' } }],
-        'specialty',
-      ),
-    ).toBe(true);
-    expect(needs([col('program', false)], 'program')).toBe(false);
+  it('SPEC-52: de fábrica, paciente y consultorio; sin «Servicio» no se agrega', () => {
+    const fields = (value: unknown) => storedColumns(value).map((c) => c.field);
+    expect(fields(null)).toEqual(['patient', 'office']);
+    expect(fields([col('patient'), col('office')])).toEqual([
+      'patient',
+      'office',
+    ]);
   });
 
   it('abreviaturas: sin tildes ni mayúsculas, sin repetir', () => {

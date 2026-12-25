@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
-import { createPiperEngine, type VoiceEngine } from './piper-engine';
+import { createPiperEngine } from './piper-engine';
 import type { Launcher } from './process';
 import { VoiceUnavailable } from './process';
+import type { VoiceEngine } from './voice-engine';
 
 /** Un Piper falso: responde cuando la prueba lo dice. */
 class FakeChild extends EventEmitter {

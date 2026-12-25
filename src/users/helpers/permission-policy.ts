@@ -12,7 +12,6 @@ import {
   PORTER_SECTIONS,
   sectionsOfRole,
 } from '../../auth/interfaces/sections';
-import { AuthSource } from '../../auth/interfaces/auth-source';
 import { UserRole } from '../../auth/interfaces/user-role';
 
 export interface Actor {
@@ -27,8 +26,6 @@ export interface TargetAccount {
   role: UserRole;
   sections: string[] | null;
   isActive: boolean;
-  /** SPEC-33: sin valor = LOCAL. */
-  authSource?: AuthSource;
 }
 
 /** Lo que la petición quiere cambiar. Lo que no venga, no se toca. */
@@ -37,8 +34,8 @@ export interface RequestedChange {
   sections?: string[] | null;
   password?: string;
   isActive?: boolean;
-  /** SPEC-33. */
-  authSource?: AuthSource;
+  /** SPEC-54: al cambiar la contraseña propia, si la actual que escribió es la suya. */
+  currentPassword?: 'missing' | 'wrong' | 'ok';
 }
 
 export interface Rejection {
@@ -103,6 +100,27 @@ function checkActionKeys(
   };
 }
 
+/**
+ * SPEC-56: la cuenta del dueño de la institución alcanza todas las sedes. El
+ * administrador de una sola no puede tomarla cambiándole la contraseña.
+ */
+export function checkOwnerAccount(
+  actor: { id: string; organizationId: string | null },
+  target: { id: string; organizationId: string | null },
+): Rejection | null {
+  if (
+    !target.organizationId ||
+    target.id === actor.id ||
+    target.organizationId === actor.organizationId
+  )
+    return null;
+  return {
+    reason:
+      'Es la cuenta del dueño de la institución: solo él o Turnetix pueden cambiarla.',
+    status: 403,
+  };
+}
+
 /** Si el actor puede CREAR esa cuenta. */
 export function checkCreate(
   actor: Actor,
@@ -155,11 +173,18 @@ export function checkUpdate(
     };
   }
 
-  if (isSelf && change.password !== undefined) {
+  // SPEC-54: una sesión que quedó abierta no basta para quedarse con la cuenta.
+  if (
+    isSelf &&
+    change.password !== undefined &&
+    change.currentPassword !== 'ok'
+  ) {
     return {
       reason:
-        'Tu propia contraseña se cambia desde Mi cuenta, con la contraseña actual.',
-      status: 403,
+        change.currentPassword === 'wrong'
+          ? 'La contraseña actual no es correcta.'
+          : 'Para cambiar tu propia contraseña, escribe también la actual.',
+      status: 400,
     };
   }
 
@@ -237,29 +262,4 @@ export function checkKeepsAnAdmin(
       'Es el último administrador activo: nombra otro antes de quitarle el acceso.',
     status: 400,
   };
-}
-
-const isActiveLocalAdmin = (account: TargetAccount) =>
-  isActiveAdmin(account) &&
-  (account.authSource ?? AuthSource.LOCAL) === AuthSource.LOCAL;
-
-export const LAST_LOCAL_ADMIN =
-  'Es el último administrador que entra con contraseña de Turnetix: deja otro así antes de cambiarlo.';
-
-/**
- * SPEC-33, regla 1: siempre queda al menos un administrador activo que entra
- * con contraseña de DigiTurno (si el otro sistema se cae, alguien entra).
- * Va después de `checkKeepsAnAdmin`, que da el mensaje del último administrador.
- */
-export function checkKeepsALocalAdmin(
-  target: TargetAccount,
-  change: RequestedChange,
-  accounts: TargetAccount[],
-): Rejection | null {
-  if (!isActiveLocalAdmin(target)) return null;
-  if (!takesAdminAway(change) && change.authSource !== AuthSource.EXTERNAL)
-    return null;
-  if (accounts.some((a) => a.id !== target.id && isActiveLocalAdmin(a)))
-    return null;
-  return { reason: LAST_LOCAL_ADMIN, status: 400 };
 }

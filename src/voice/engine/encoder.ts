@@ -1,9 +1,9 @@
 /**
- * El PCM de Piper a un audio que el televisor reproduce (SPEC-23, regla 7;
+ * El PCM del motor a un audio que el televisor reproduce (SPEC-23, regla 7;
  * monolito `lib/voz/{wav,codificador}.ts`).
  *
- * Con ffmpeg: MP3 de 48 kbps (≈18 KB por llamado) u Opus de 24 kbps. Sin
- * ffmpeg, o si una conversión falla, WAV (≈130 KB): la voz nunca depende de
+ * Con ffmpeg: MP3 de 96 kbps (≈35 KB por llamado) u Opus de 48 kbps. Sin
+ * ffmpeg, o si una conversión falla, WAV (≈400 KB): la voz nunca depende de
  * ffmpeg.
  */
 import { type Launcher, runProcess } from './process';
@@ -28,11 +28,11 @@ export type VoiceFormat = CompressedFormat | 'wav';
 const FORMATS: Record<CompressedFormat, { type: AudioType; args: string[] }> = {
   mp3: {
     type: 'audio/mpeg',
-    args: ['-c:a', 'libmp3lame', '-b:a', '48k', '-f', 'mp3'],
+    args: ['-c:a', 'libmp3lame', '-b:a', '96k', '-f', 'mp3'],
   },
   opus: {
     type: 'audio/ogg',
-    args: ['-c:a', 'libopus', '-b:a', '24k', '-f', 'ogg'],
+    args: ['-c:a', 'libopus', '-b:a', '48k', '-f', 'ogg'],
   },
 };
 

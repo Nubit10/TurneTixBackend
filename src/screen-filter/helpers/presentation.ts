@@ -1,13 +1,11 @@
 /**
- * QUÉ MUESTRA UN TELEVISOR EN LA COLUMNA "SERVICIO" (SPEC-30; SPEC-21, regla 14;
+ * LA COLUMNA "SERVICIO" DE UN TELEVISOR (SPEC-30; SPEC-21, regla 14;
  * monolito: `lib/pantallas/grupos/presentacion.ts`). Puro.
  *
- * Tres niveles, gana el más específico: la columna general de Ajustes
- * (SPEC-19) → `show` del televisor → `showByOffice`. Vacía = la general (null).
- * Solo cambia lo que se VE en esa columna; lo demás de Ajustes no se toca.
+ * SPEC-52: se sigue aceptando y guardando para no romper a quien la mande,
+ * pero la cartelera ya no la usa: la columna Servicio se retiró.
  */
 import {
-  type BoardColumn,
   MAX_OFFICE_EXCEPTIONS,
   OFFICE_SHOWS,
   type OfficeShow,
@@ -74,34 +72,4 @@ export function storedPresentation(value: unknown): Presentation | null {
         )
       : undefined;
   return cleanPresentation({ show, showByOffice: byOffice });
-}
-
-/** Las columnas del televisor: las generales con la columna Servicio del televisor. */
-export function columnsWithPresentation(
-  columns: readonly BoardColumn[],
-  p: Presentation | null,
-): BoardColumn[] {
-  if (!p) return [...columns];
-  return columns.map((c) => {
-    if (c.field !== 'service') return c;
-    const { show: _show, showByOffice: _byOffice, ...rest } = c;
-    void _show;
-    void _byOffice;
-    return {
-      ...rest,
-      ...(p.show ? { show: p.show } : {}),
-      ...(p.showByOffice ? { showByOffice: { ...p.showByOffice } } : {}),
-    };
-  });
-}
-
-/** El rótulo de la columna Servicio con esa elección (como `buildPhoto`). */
-export function serviceLabel(
-  show: ServiceShow | null,
-  names: { plain: string; program: string | null; specialty: string | null },
-): string {
-  if (!show) return names.plain;
-  if (show === 'program') return names.program ?? names.plain;
-  if (show === 'specialty') return names.specialty ?? names.plain;
-  return names.program ?? names.specialty ?? names.plain;
 }

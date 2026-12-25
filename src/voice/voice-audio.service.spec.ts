@@ -12,8 +12,8 @@ import type { PublishListener } from '../realtime/realtime.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import type { EntityManager } from 'typeorm';
 import { ffmpegEncoder } from './engine/encoder';
-import type { VoiceEngine } from './engine/piper-engine';
 import type { Launcher } from './engine/process';
+import type { VoiceEngine } from './engine/voice-engine';
 import { VoiceAudioService } from './voice-audio.service';
 import type { VoiceEngineService } from './voice-engine.service';
 
@@ -40,6 +40,7 @@ function setup(available = true) {
       Promise.resolve({ bytes: new Uint8Array([1]), type: 'audio/wav' }),
     ),
     warm: jest.fn(),
+    discardWarm: jest.fn(),
     clear: jest.fn(),
   } as unknown as jest.Mocked<VoiceEngine>;
   const upcomingVoices = jest.fn(() =>
@@ -51,7 +52,7 @@ function setup(available = true) {
   const service = new VoiceAudioService(
     { engine } as unknown as VoiceEngineService,
     board,
-    {} as EntityManager,
+    { findOne: () => Promise.resolve(null) } as unknown as EntityManager,
     realtime,
   );
   const publish = (businessId: string, ...events: RealtimeEvent[]) =>
@@ -82,7 +83,7 @@ const called = (voice?: CallVoice): RealtimeEvent => ({
 const tick = () => new Promise((r) => setImmediate(r));
 
 describe('VoiceAudioService (SPEC-23)', () => {
-  it('apunta el llamado al publicarse, empieza el audio y precalienta la fila', async () => {
+  it('apunta el llamado al publicarse, empieza el audio y prepara a quienes esperan', async () => {
     const { service, engine, upcomingVoices, publish } = setup();
     publish('b1', called(VOICE));
     expect(engine.generate).toHaveBeenCalledWith(
@@ -92,10 +93,45 @@ describe('VoiceAudioService (SPEC-23)', () => {
     );
     await expect(service.audio('b1', 'labc')).resolves.toBeDefined();
     await tick();
-    expect(upcomingVoices).toHaveBeenCalledWith('b1', 'p', 3);
+    expect(upcomingVoices).toHaveBeenCalledWith('b1');
     expect(engine.warm).toHaveBeenCalledWith(
       'Luis, consultorio número 3.',
       expect.anything(),
+      'b1',
+    );
+  });
+
+  it('SPEC-53: al llegar alguien se prepara su audio, sin esperar el llamado', async () => {
+    const { engine, upcomingVoices, publish } = setup();
+    publish(
+      'b1',
+      { type: 'queue.changed', serviceId: 's', professionalId: 'p' },
+      { type: 'admissions.changed', roomIds: ['r'] },
+      { type: 'board.changed' },
+    );
+    await tick();
+    await tick();
+    // Tres avisos juntos: una consulta y otra por lo que cambió mientras tanto.
+    expect(upcomingVoices).toHaveBeenCalledTimes(2);
+    expect(engine.warm).toHaveBeenCalled();
+    expect(engine.generate).not.toHaveBeenCalled();
+  });
+
+  it('SPEC-53: al cambiar los ajustes se descarta lo pendiente y se prepara de nuevo', async () => {
+    const { engine, upcomingVoices, publish } = setup();
+    publish('b1', { type: 'settings.changed' });
+    await tick();
+    expect(engine.discardWarm).toHaveBeenCalledWith('b1');
+    expect(upcomingVoices).toHaveBeenCalledWith('b1');
+  });
+
+  it('SPEC-53: el audio sale con la voz elegida', async () => {
+    const { service, engine, publish } = setup();
+    publish('b1', called({ ...VOICE, speaker: 'mateo', gender: 'male' }));
+    await service.audio('b1', 'labc');
+    expect(engine.generate).toHaveBeenLastCalledWith(
+      VOICE.text,
+      expect.objectContaining({ speaker: 'mateo' }),
       'b1',
     );
   });

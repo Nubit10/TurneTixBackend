@@ -22,6 +22,20 @@ export class UpdateBusinessDto {
   @IsTimeZone({ message: 'La zona horaria no es válida (ej: America/Bogota).' })
   timeZone?: string;
 
+  @ApiPropertyOptional({ example: 'Chinú' })
+  @IsOptional()
+  @IsString({ message: 'El municipio debe ser texto.' })
+  @MaxLength(80, { message: 'El municipio no puede superar 80 caracteres.' })
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Córdoba' })
+  @IsOptional()
+  @IsString({ message: 'El departamento debe ser texto.' })
+  @MaxLength(80, {
+    message: 'El departamento no puede superar 80 caracteres.',
+  })
+  department?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean({ message: 'El estado debe ser verdadero o falso.' })

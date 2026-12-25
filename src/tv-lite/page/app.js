@@ -52,6 +52,14 @@ var TvLite = (function () {
     return where + ' ' + slot.officeNumber;
   }
 
+  /** Los dibujos del lugar (Phosphor Icons, MIT), los mismos de la cartelera grande. */
+  var ICONS = {
+    tooth: 'M168,24H88A56,56,0,0,0,32,79.75c0,42.72,8,75.4,14.7,95.28,8.72,25.8,20.62,45.49,32.64,54A15.67,15.67,0,0,0,88.47,232a16.09,16.09,0,0,0,16-14.9c.85-11.52,5-49.11,23.53-49.11s22.68,37.59,23.53,49.11a16.09,16.09,0,0,0,9.18,13.36,15.69,15.69,0,0,0,15.95-1.41c12-8.53,23.92-28.22,32.64-54C216,155.15,224,122.47,224,79.75A56,56,0,0,0,168,24Z',
+    stethoscope: 'M240,160a32,32,0,1,0-39.93,31,8,8,0,0,0-.07,1,32,32,0,0,1-32,32H144a32,32,0,0,1-32-32V151.48c31.47-4,56-31.47,56-64.31V40a8,8,0,0,0-8-8H136a8,8,0,0,0,0,16h16V87.17c0,26.58-21.25,48.49-47.36,48.83A48,48,0,0,1,56,88V48H72a8,8,0,0,0,0-16H48a8,8,0,0,0-8,8V88a64,64,0,0,0,56,63.49V192a48.05,48.05,0,0,0,48,48h24a48.05,48.05,0,0,0,48-48,8,8,0,0,0-.07-1A32,32,0,0,0,240,160Zm-32,8a8,8,0,1,1,8-8A8,8,0,0,1,208,168Z'
+  };
+  /** SPEC-54: el diente o el fonendoscopio que manda la foto; nada si no lo trae. */
+  function iconOf(slot) { return ICONS.hasOwnProperty(slot.icon) ? ICONS[slot.icon] : ''; }
+
   function two(n) { return (n < 10 ? '0' : '') + n; }
 
   /** La hora del NEGOCIO: el televisor puede tener mal la zona o la hora. */
@@ -61,7 +69,7 @@ var TvLite = (function () {
     return (h % 12 || 12) + ':' + two(d.getUTCMinutes()) + (h < 12 ? ' a. m.' : ' p. m.');
   }
 
-  /** Lo que va debajo del nombre: las columnas activas que no son el consultorio. */
+  /** Lo que va debajo del nombre: las columnas activas, menos el lugar, que ya va en la franja. */
   function detailOf(slot, columns, utcOffset) {
     if (slot.roomId) return trim(slot.place);
     var out = [];
@@ -69,7 +77,6 @@ var TvLite = (function () {
       var value = '';
       switch (columns[i].field) {
         case 'document': value = slot.documentLast4 ? '•••' + slot.documentLast4 : ''; break;
-        case 'service': value = slot.serviceName; break;
         case 'professional': value = slot.professionalName; break;
         case 'calledAt': value = slot.calledAt ? clock(Date.parse(slot.calledAt), utcOffset) : ''; break;
         case 'program': value = slot.program; break;
@@ -94,13 +101,29 @@ var TvLite = (function () {
     return x.length - y.length;
   }
 
-  /** Solo los llamados, en el orden de los consultorios. */
+  /** Más allá de cualquier puerta (1 a 999). */
+  var NO_NUMBER = 1000000;
+
+  /** «Consultorio 4B» sigue siendo el 4; «Rayos X 2» no es el 2. */
+  function doorOf(slot) {
+    if (slot.roomId) return NO_NUMBER;
+    if (typeof slot.officeNumber === 'number') return slot.officeNumber;
+    var own = OFFICE.exec(trim(slot.place || slot.officeName));
+    return own ? Number(own[1]) : NO_NUMBER;
+  }
+
+  /**
+   * Solo los llamados, siempre del consultorio 1 en adelante, sea del servicio que
+   * sea; luego los que no tienen número y, al final, las ventanillas de admisiones.
+   */
   function called(slots) {
     var out = [];
     for (var i = 0; i < (slots || []).length; i += 1)
       if (slots[i].ticketId) out.push(slots[i]);
     return out.sort(function (a, b) {
-      return compare(placeOf(a), placeOf(b)) ||
+      return (a.roomId ? 1 : 0) - (b.roomId ? 1 : 0) ||
+        doorOf(a) - doorOf(b) ||
+        compare(placeOf(a), placeOf(b)) ||
         compare(a.place, b.place) ||
         compare(a.professionalName, b.professionalName) ||
         compare(a.seat, b.seat);
@@ -114,11 +137,38 @@ var TvLite = (function () {
     return last;
   }
 
-  /** Cuántas tarjetas caben: una columna hasta 5; con más, dos si hay ancho. */
+  /** Ancho de una mayúscula en negrita y alto de un renglón, en veces la letra. */
+  var LETTER = 0.7;
+  var LINE = 1.12;
+
+  /**
+   * El nombre en uno o dos renglones y la letra más grande con que cabe. Se parte
+   * por un espacio, en los dos renglones más parejos, solo si la letra gana un 15 %.
+   */
+  function fitName(name, width, height) {
+    function fits(longest, lines) {
+      return Math.min(lines === 1 ? height * 0.56 : (height * 0.96) / (2 * LINE), width / (Math.max(6, longest) * LETTER));
+    }
+    var best = { lines: [name], size: fits(name.length, 1) };
+    var shortest = name.length;
+    var cut = 0;
+    for (var i = 1; i < name.length - 1; i += 1) {
+      var longest = Math.max(i, name.length - i - 1);
+      if (name.charAt(i) === ' ' && longest < shortest) { shortest = longest; cut = i; }
+    }
+    if (cut && fits(shortest, 2) > best.size * 1.15)
+      best = { lines: [name.slice(0, cut), name.slice(cut + 1)], size: fits(shortest, 2) };
+    return best;
+  }
+
+  /**
+   * Cuántas tarjetas caben: una columna hasta 5; con más, dos si hay ancho. Con 1, 2 o 3
+   * la tarjeta mide lo mismo (un tercio del alto): al llegar otro, no se mueven.
+   */
   function plan(count, width, height, unit) {
     var cols = count > 5 && width > height * 0.7 ? 2 : 1;
     var most = Math.max(1, Math.floor(height / (11 * unit)));
-    var rows = Math.min(most, Math.max(cols === 1 ? 2 : 3, Math.ceil(count / cols)));
+    var rows = Math.min(most, Math.max(3, Math.ceil(count / cols)));
     return { cols: cols, rows: rows, perPage: cols * rows, pages: Math.max(1, Math.ceil(count / (cols * rows))) };
   }
 
@@ -192,8 +242,8 @@ var TvLite = (function () {
 
   return {
     RECENT_MS: RECENT_MS,
-    placeOf: placeOf, detailOf: detailOf, clock: clock, compare: compare, called: called,
-    latest: latest, plan: plan, toSay: toSay, readEvents: readEvents, bell: bell, trim: trim, sounds: sounds
+    placeOf: placeOf, iconOf: iconOf, detailOf: detailOf, clock: clock, compare: compare, called: called,
+    latest: latest, plan: plan, fitName: fitName, LETTER: LETTER, LINE: LINE, toSay: toSay, readEvents: readEvents, bell: bell, trim: trim, sounds: sounds
   };
 })();
 
@@ -217,6 +267,22 @@ if (typeof document !== 'undefined') (function () {
     var node = document.createElement('div');
     node.className = className;
     if (text) setText(node, text);
+    return node;
+  }
+  /** Un dibujo del alto de la letra. Un navegador sin SVG deja el sitio en blanco. */
+  function drawing(path) {
+    var SVG = 'http://www.w3.org/2000/svg';
+    var node = document.createElementNS(SVG, 'svg');
+    var line = document.createElementNS(SVG, 'path');
+    node.setAttribute('viewBox', '0 0 256 256');
+    node.setAttribute('class', 'icon');
+    line.setAttribute('d', path);
+    line.setAttribute('fill', 'currentColor');
+    // Más grueso: de lejos, el fonendoscopio se pierde.
+    line.setAttribute('stroke', 'currentColor');
+    line.setAttribute('stroke-width', '9');
+    line.setAttribute('stroke-linejoin', 'round');
+    node.appendChild(line);
     return node;
   }
   function on(target, name, listener) { target.addEventListener(name, listener, false); }
@@ -624,28 +690,48 @@ if (typeof document !== 'undefined') (function () {
     node.style.height = (region.h / 12) * 100 + '%';
   }
 
-  function card(slot, box, isLast) {
+  function nameOf(slot) {
+    return TvLite.trim(slot.patientName || slot.publicName) || 'Paciente en atención';
+  }
+
+  /** Las medidas de adentro de una tarjeta; el nombre cede sitio al detalle. */
+  function insideOf(slot, box) {
+    var photo = state.photo;
+    var detail = TvLite.detailOf(slot, photo.settings.columns, photo.utcOffset);
+    var band = Math.round(box.h * 0.34);
+    var body = box.h - band - 6;
+    return { band: band, body: body, detail: detail, width: box.w * 0.92, name: detail ? body * 0.62 : body };
+  }
+
+  /** `size`: la letra del nombre, la misma en todas las tarjetas. */
+  function card(slot, box, isLast, size) {
     var fresh = serverNow() - Date.parse(slot.calledAt) < FRESH_MS;
     var node = make('card' + (isLast ? ' last' : '') + (fresh ? ' fresh' : ''));
     node.style.left = box.x + 'px';
     node.style.top = box.y + 'px';
     node.style.width = box.w + 'px';
     node.style.height = box.h + 'px';
-    var band = Math.round(box.h * 0.34);
-    var body = box.h - band - 6;
-    var width = box.w * 0.92;
-    function line(className, text, height, size, perLetter) {
+    var inside = insideOf(slot, box);
+    function line(className, text, height, most, perLetter, more) {
       var row = make(className, text);
       row.style.height = row.style.lineHeight = Math.round(height) + 'px';
-      row.style.fontSize = Math.max(10, Math.round(Math.min(size, width / Math.max(6, text.length * perLetter)))) + 'px';
+      row.style.fontSize = Math.max(10, Math.floor(Math.min(most, inside.width / Math.max(6, text.length * perLetter + (more || 0))))) + 'px';
       node.appendChild(row);
+      return row;
     }
-    var photo = state.photo;
-    var name = TvLite.trim(slot.patientName || slot.publicName) || 'Paciente en atención';
-    var detail = TvLite.detailOf(slot, photo.settings.columns, photo.utcOffset);
-    line('place', TvLite.placeOf(slot), band, band * 0.58, 0.64);
-    line('name', name, detail ? body * 0.62 : body, body * (detail ? 0.48 : 0.56), 0.7);
-    if (detail) line('detail', detail, body * 0.36, body * 0.22, 0.56);
+    var icon = TvLite.iconOf(slot);
+    var strip = line('place', TvLite.placeOf(slot), inside.band, inside.band * 0.58, 0.64, icon ? 1.75 : 0);
+    if (icon) strip.insertBefore(drawing(icon), strip.firstChild);
+    // Un nombre corto que con esta letra cabe en un renglón no se parte.
+    var name = nameOf(slot);
+    var lines = name.length * TvLite.LETTER * size <= inside.width ? [name] : TvLite.fitName(name, inside.width, inside.name).lines;
+    var height = lines.length === 1 ? inside.name : size * TvLite.LINE;
+    for (var i = 0; i < lines.length; i += 1) {
+      var row = line('name', lines[i], height, size, TvLite.LETTER);
+      if (lines.length > 1 && i === 0) row.style.marginTop = Math.floor((inside.name - 2 * Math.round(height)) / 2) + 'px';
+      if (lines.length > 1 && i === 1) row.style.marginBottom = Math.floor((inside.name - 2 * Math.round(height)) / 2) + 'px';
+    }
+    if (inside.detail) line('detail', inside.detail, inside.body * 0.36, inside.body * 0.22, 0.56);
     if (fresh) node.appendChild(make('tag', 'NUEVO'));
     return node;
   }
@@ -676,11 +762,18 @@ if (typeof document !== 'undefined') (function () {
     var w = Math.floor((width - gap * (plan.cols + 1)) / plan.cols);
     var h = Math.floor((height - gap * (plan.rows + 1)) / plan.rows);
     var from = state.page * plan.perPage;
-    for (var i = from; i < Math.min(slots.length, from + plan.perPage); i += 1) {
+    var to = Math.min(slots.length, from + plan.perPage);
+    // La misma letra en todas: la del nombre que menos la deja crecer.
+    var size = 8.5 * u;
+    for (var s = from; s < to; s += 1) {
+      var inside = insideOf(slots[s], { w: w, h: h });
+      size = Math.min(size, TvLite.fitName(nameOf(slots[s]), inside.width, inside.name).size);
+    }
+    for (var i = from; i < to; i += 1) {
       // Se llenan por columnas: el orden se lee de arriba abajo.
       var col = Math.floor((i - from) / plan.rows);
       var row = (i - from) % plan.rows;
-      area.appendChild(card(slots[i], { x: gap + col * (w + gap), y: gap + row * (h + gap), w: w, h: h }, slots[i] === last));
+      area.appendChild(card(slots[i], { x: gap + col * (w + gap), y: gap + row * (h + gap), w: w, h: h }, slots[i] === last, size));
     }
   }
 

@@ -11,9 +11,53 @@ import {
   checkKeepsAnAdmin,
   checkUpdate,
   PORTER_ONLY_REGISTERS,
+  checkOwnerAccount,
 } from './permission-policy';
 
 const admin = { id: 'a1', role: UserRole.ADMIN, sections: null };
+
+describe('la contraseña propia desde Usuarios (SPEC-54)', () => {
+  const self = { ...admin, isActive: true };
+  const change = (currentPassword?: 'missing' | 'wrong' | 'ok') =>
+    checkUpdate(admin, self, { password: 'nueva', currentPassword });
+
+  it('pide la actual: una sesión abierta no basta', () => {
+    expect(change()).toMatchObject({ status: 400 });
+    expect(change('missing')?.reason).toMatch(/escribe también la actual/);
+    expect(change('wrong')?.reason).toMatch(/no es correcta/);
+    expect(change('ok')).toBeNull();
+  });
+
+  it('la de otra persona, el administrador la pone sin saberla', () => {
+    const other = { ...self, id: 'u2', role: UserRole.ADMISSIONS };
+    expect(checkUpdate(admin, other, { password: 'nueva' })).toBeNull();
+  });
+});
+
+describe('la cuenta del dueño de la institución (SPEC-56)', () => {
+  const owner = { id: 'dueno', organizationId: 'org' };
+
+  it('solo la cambian él mismo, otro dueño de la misma institución o Turnetix', () => {
+    const admin = { id: 'a', organizationId: null };
+    expect(checkOwnerAccount(admin, owner)?.status).toBe(403);
+    expect(
+      checkOwnerAccount({ id: 'b', organizationId: 'otra' }, owner)?.status,
+    ).toBe(403);
+    expect(checkOwnerAccount(owner, owner)).toBeNull();
+    expect(
+      checkOwnerAccount({ id: 'socio', organizationId: 'org' }, owner),
+    ).toBeNull();
+  });
+
+  it('las demás cuentas siguen como siempre', () => {
+    expect(
+      checkOwnerAccount(
+        { id: 'a', organizationId: null },
+        { id: 'b', organizationId: null },
+      ),
+    ).toBeNull();
+  });
+});
 
 describe('roles de SPEC-36', () => {
   it('la admisionista trae registrar, llamar y lo que tenía el operador', () => {

@@ -20,6 +20,8 @@ import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
 import { Service } from '../services/entities/service.entity';
 import { ServicesService } from '../services/services.service';
+import { PlanLimitsService } from '../plan-limits/plan-limits.service';
+import { onlyRoomOf } from '../rooms/helpers/only-room';
 import { CreateOfficeDto } from './dto/create-office.dto';
 import { ListOfficesDto } from './dto/list-offices.dto';
 import { UpdateOfficeDto } from './dto/update-office.dto';
@@ -34,9 +36,9 @@ import {
 export const OFFICE_NOT_FOUND = 'El consultorio indicado no existe.';
 const ROOM_NOT_FOUND = 'La sala indicada no existe.';
 // SPEC-46: una ventanilla se maneja solo en Admisiones (`/desks`).
-const IS_A_DESK = 'Es una ventanilla de admisiones: se cambia en Admisiones.';
+const IS_A_DESK = 'Es una ventanilla: se cambia en Ventanillas.';
 const DESKS_ELSEWHERE =
-  'Las ventanillas del servicio de admisiones se crean en Admisiones. Elige otro servicio.';
+  'Las ventanillas del servicio de admisiones se crean en Ventanillas. Elige otro servicio.';
 const nameTaken = (name: string) =>
   `Ya existe "${name}". El paciente solo tiene ese nombre para saber por qué puerta entrar, así que no puede haber dos iguales.`;
 
@@ -60,6 +62,7 @@ export class OfficesService {
     private readonly servicesService: ServicesService,
     private readonly securityEvents: SecurityEventsService,
     private readonly realtime: RealtimeService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   async findAll(user: AuthenticatedUser, query: ListOfficesDto) {
@@ -95,6 +98,7 @@ export class OfficesService {
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
+    await this.planLimits.assertCanCreate(businessId, 'consultorios');
     const service = dto.serviceId
       ? await this.servicesService.findInBusiness(businessId, dto.serviceId)
       : null;
@@ -108,7 +112,10 @@ export class OfficesService {
       serviceId: dto.serviceId ?? null,
       isActive: dto.isActive ?? true,
       number: dto.number ?? null,
-      roomId: dto.roomId ?? null,
+      roomId:
+        dto.roomId === undefined
+          ? await onlyRoomOf(this.officeRepository.manager, businessId)
+          : dto.roomId,
       screenName: dto.screenName ?? null,
     });
     await this.save(office);

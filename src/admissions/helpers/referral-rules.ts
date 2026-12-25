@@ -10,8 +10,7 @@ import { TicketStatus } from '../../tickets/interfaces/ticket-status';
 export const NOT_YOUR_OFFICE =
   'Ese consultorio no está entre los que tienes asignados.';
 export const OFFICE_NOT_FOUND = 'El consultorio indicado no existe.';
-export const OFFICE_IS_DESK =
-  'Esa es una ventanilla de admisión, no un consultorio.';
+export const OFFICE_IS_DESK = 'Esa es una ventanilla, no un consultorio.';
 export const NO_DOCTOR_TODAY = 'Hoy no hay médico en este consultorio.';
 export const DOCTOR_NOT_THERE =
   'Ese médico no atiende hoy en ese consultorio. Actualiza tu pantalla.';

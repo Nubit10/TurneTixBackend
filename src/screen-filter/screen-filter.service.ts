@@ -3,27 +3,16 @@ import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { todayIn } from '../appointments/helpers/local-time';
-import { activeColumns } from '../board/helpers/board-columns';
 import { Business } from '../businesses/entities/business.entity';
-import { ProfessionalProgram } from '../professionals/entities/professional-program.entity';
-import { ProfessionalSpecialty } from '../professionals/entities/professional-specialty.entity';
 import type { RealtimeEvent } from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Screen } from '../screens/entities/screen.entity';
 import { isAdsOnly, layoutOf } from '../screens/helpers/screen-display';
-import { Service } from '../services/entities/service.entity';
-import { boardSettingsOf, SettingsService } from '../settings/settings.service';
 import { Office } from '../offices/entities/office.entity';
 import { ScreenOffice } from '../screens/entities/screen-office.entity';
 import { ScreenShow } from '../screens/interfaces/screen-show';
-import { currentByDoctor, onlyOneName } from './helpers/current-items';
 import { officesByScreen, type ScreenChoice } from './helpers/coverage';
-import {
-  NO_FILTER,
-  type ScreenFilter,
-  serviceLabels,
-} from './helpers/screen-filter';
-import { type Presentation, storedPresentation } from './helpers/presentation';
+import { NO_FILTER, type ScreenFilter } from './helpers/screen-filter';
 
 /** Avisos que NO cambian lo que filtra un televisor: no tiran la caché. */
 const KEEPS_FILTER: ReadonlySet<RealtimeEvent['type']> = new Set([
@@ -33,6 +22,7 @@ const KEEPS_FILTER: ReadonlySet<RealtimeEvent['type']> = new Set([
   'voice.test',
   'admissions.changed',
   'connector.changed',
+  'support.changed',
 ]);
 
 interface Entry {
@@ -61,7 +51,6 @@ export class ScreenFilterService implements OnModuleDestroy {
   constructor(
     @InjectEntityManager() private readonly manager: EntityManager,
     private readonly appointments: AppointmentsService,
-    private readonly settings: SettingsService,
     realtime: RealtimeService,
   ) {
     this.stopListening = realtime.onPublish((businessId, events) => {
@@ -131,7 +120,7 @@ export class ScreenFilterService implements OnModuleDestroy {
     return loading;
   }
 
-  /** Sin ningún televisor que filtre ni tenga su columna Servicio, no lee más. */
+  /** Sin ningún televisor que filtre, no lee más. */
   private async load(businessId: string): Promise<ScreenFilter> {
     const m = this.manager;
     const all = await m.find(Screen, {
@@ -140,7 +129,6 @@ export class ScreenFilterService implements OnModuleDestroy {
         id: true,
         show: true,
         showAdmissions: true,
-        presentation: true,
         layout: true,
         roomId: true,
       },
@@ -151,59 +139,12 @@ export class ScreenFilterService implements OnModuleDestroy {
     const adsOnly = new Set(
       all.filter((s) => isAdsOnly(layoutOf(s.layout))).map((s) => s.id),
     );
-    const presentation = new Map<string, Presentation>();
-    for (const s of all) {
-      const p = storedPresentation(s.presentation);
-      if (p) presentation.set(s.id, p);
-    }
     const filtered = all.filter((s) => s.show !== ScreenShow.ALL);
-    if (filtered.length === 0 && presentation.size === 0)
-      return { ...NO_FILTER, adsOnly, screenRoom };
+    if (filtered.length === 0) return { ...NO_FILTER, adsOnly, screenRoom };
 
-    const [choices, programs, specialties, settingsRow, services] =
-      await Promise.all([
-        filtered.length
-          ? this.choices(businessId, filtered)
-          : { screens: [], officesByRoom: new Map<string, string[]>() },
-        presentation.size
-          ? m.find(ProfessionalProgram, {
-              where: { professional: { businessId } },
-              relations: { professional: true, program: true },
-            })
-          : ([] as ProfessionalProgram[]),
-        presentation.size
-          ? m.find(ProfessionalSpecialty, {
-              where: { professional: { businessId } },
-              relations: { professional: true, specialty: true },
-            })
-          : ([] as ProfessionalSpecialty[]),
-        this.settings.ofBusiness(businessId),
-        m.find(Service, {
-          where: { businessId },
-          select: { id: true, name: true },
-        }),
-      ]);
-    const board = boardSettingsOf(settingsRow);
+    const choices = await this.choices(businessId, filtered);
     return {
       offices: officesByScreen(choices.screens, choices.officesByRoom),
-      presentation,
-      labels: {
-        service: serviceLabels(services, board.abbreviations),
-        program: onlyOneName(
-          currentByDoctor(
-            programs.map((r) => ({ doctor: r.professional, item: r.program })),
-          ),
-        ),
-        specialty: onlyOneName(
-          currentByDoctor(
-            specialties.map((r) => ({
-              doctor: r.professional,
-              item: r.specialty,
-            })),
-          ),
-        ),
-      },
-      columns: activeColumns(board.columns),
       adsOnly,
       screenRoom,
     };

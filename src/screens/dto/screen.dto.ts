@@ -73,7 +73,7 @@ export class CreateScreenDto extends ScreenNameDto {
       'SPEC-41: si muestra las ventanillas de admisión de su sala (de fábrica, sí)',
   })
   @IsOptional()
-  @IsBoolean({ message: '"Mostrar admisiones" debe ser sí o no.' })
+  @IsBoolean({ message: '"Mostrar ventanillas" debe ser sí o no.' })
   showAdmissions?: boolean;
 
   @ApiPropertyOptional({
@@ -128,7 +128,7 @@ export class UpdateScreenDto {
       'SPEC-41: si muestra las ventanillas de admisión de su sala (de fábrica, sí)',
   })
   @IsOptional()
-  @IsBoolean({ message: '"Mostrar admisiones" debe ser sí o no.' })
+  @IsBoolean({ message: '"Mostrar ventanillas" debe ser sí o no.' })
   showAdmissions?: boolean;
 
   @ApiPropertyOptional({

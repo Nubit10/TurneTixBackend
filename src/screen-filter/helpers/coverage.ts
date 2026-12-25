@@ -18,7 +18,7 @@ export const NO_OFFICES = 'Elige al menos un consultorio para este televisor.';
 export const OFFICES_ONLY_WHEN_CHOSEN =
   'Los consultorios se eligen solo con "Elegir consultorios".';
 export const NOTHING_SHOWN =
-  'El televisor tiene que mostrar consultorios, admisiones o las dos cosas.';
+  'El televisor tiene que mostrar consultorios, ventanillas o las dos cosas.';
 export const UNKNOWN_OFFICE =
   'Uno de los consultorios elegidos no existe. Recarga la página.';
 
@@ -59,9 +59,9 @@ export function addsWhatItLacks(
   after: { show: ScreenShow; showAdmissions: boolean },
 ): string | null {
   if (before.show === ScreenShow.NONE && after.show !== ScreenShow.NONE)
-    return 'Este televisor es solo de admisiones: no se le pueden agregar consultorios. Vincula otro televisor.';
+    return 'Este televisor es solo de ventanillas: no se le pueden agregar consultorios. Vincula otro televisor.';
   if (!before.showAdmissions && after.showAdmissions)
-    return 'Este televisor es solo de consultorios: no se le pueden agregar admisiones. Vincula otro televisor.';
+    return 'Este televisor es solo de consultorios: no se le pueden agregar ventanillas. Vincula otro televisor.';
   return null;
 }
 

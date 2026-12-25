@@ -11,6 +11,7 @@ import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { Professional } from '../professionals/entities/professional.entity';
 import { Shift } from '../professionals/interfaces/shift';
+import { roomForNewOffice } from '../rooms/helpers/only-room';
 import { Service } from '../services/entities/service.entity';
 import { QueueMode } from '../services/interfaces/queue-mode';
 import { TicketsService } from '../tickets/tickets.service';
@@ -361,6 +362,11 @@ export class ImportCatalogService {
         name: freeName(data.name, (n) => taken.has(normalizedName(n))),
         externalKey: key,
         serviceId: data.serviceId,
+        roomId: await roomForNewOffice(
+          this.officeRepository.manager,
+          businessId,
+          data.serviceId,
+        ),
         isActive: true,
       }),
     );

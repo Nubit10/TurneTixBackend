@@ -4,6 +4,11 @@ import { Integration } from '../entities/integration.entity';
 import { EventEnvelope, wants } from '../helpers/envelope';
 
 export const MAX_SOCKETS_PER_INTEGRATION = 3;
+/** Canales abiertos a la vez, con llave o sin ella (SPEC-57). */
+export const MAX_SOCKETS = 500;
+export const MAX_SOCKETS_PER_NETWORK = 20;
+/** Lo que se guarda para quien no lee; de ahí en adelante se corta. */
+const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 
 export interface SocketClient {
   socket: WebSocket;
@@ -15,6 +20,25 @@ export interface SocketClient {
 @Injectable()
 export class ConnectionsRegistry {
   private readonly byIntegration = new Map<string, Set<SocketClient>>();
+  private readonly byNetwork = new Map<string, number>();
+  private open = 0;
+
+  /** Ocupa un lugar y devuelve cómo soltarlo; null si ya no caben más. */
+  enter(network: string): (() => void) | null {
+    const own = this.byNetwork.get(network) ?? 0;
+    if (this.open >= MAX_SOCKETS || own >= MAX_SOCKETS_PER_NETWORK) return null;
+    this.open += 1;
+    this.byNetwork.set(network, own + 1);
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      this.open -= 1;
+      const rest = (this.byNetwork.get(network) ?? 1) - 1;
+      if (rest > 0) this.byNetwork.set(network, rest);
+      else this.byNetwork.delete(network);
+    };
+  }
 
   add(client: SocketClient) {
     const set = this.byIntegration.get(client.integration.id) ?? new Set();
@@ -65,5 +89,8 @@ export class ConnectionsRegistry {
 }
 
 export function send(socket: WebSocket, message: unknown) {
-  if (socket.readyState === 1) socket.send(JSON.stringify(message));
+  if (socket.readyState !== 1) return;
+  // Conectado pero sin leer: lo pendiente se acumularía en la memoria.
+  if (socket.bufferedAmount > MAX_BUFFERED_BYTES) return socket.terminate();
+  socket.send(JSON.stringify(message));
 }

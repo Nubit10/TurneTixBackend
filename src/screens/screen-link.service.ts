@@ -13,6 +13,7 @@ import { Business } from '../businesses/entities/business.entity';
 import type { PinOrigin } from '../doctor-access/doctor-session.service';
 import { legacyAllowed } from '../doctor-access/helpers/pin';
 import { minutesLeft, Wait } from '../doctor-access/helpers/pin-brake';
+import { InFlight } from '../security/helpers/in-flight';
 import { EVENTS } from '../security/interfaces/security-events';
 import { SecurityEventsService } from '../security/security-events.service';
 import {
@@ -25,6 +26,7 @@ import { ScreensService } from './screens.service';
 export const LINK_GONE =
   'Los televisores ahora se vinculan con el código que muestra la pantalla, desde el panel.';
 
+const LINKS_AT_ONCE = 3;
 const WRONG_PIN =
   'PIN incorrecto. Revisa el número con el administrador (menú Televisores).';
 
@@ -40,6 +42,8 @@ export class ScreenLinkService {
     private readonly securityEvents: SecurityEventsService,
     private readonly config: ConfigService,
   ) {}
+
+  private readonly checking = new InFlight();
 
   private get brake() {
     return this.tracker.screenBrake;
@@ -70,12 +74,30 @@ export class ScreenLinkService {
       !legacyAllowed(this.config.get<string>('LEGACY_ACCESS_UNTIL'), Date.now())
     )
       throw new GoneException(LINK_GONE);
-    const { device, ip } = origin;
     const business = await this.screens.businessOf(input.businessCode);
     const key = brakeKey(business, input.businessCode);
-    const wait = this.brake.waitFor(key, device);
+    const wait = this.brake.waitFor(key, origin.device);
     if (wait) throw blocked(wait, response);
+    // El PIN viejo son mil combinaciones: mandadas a la vez, casi todas pasaban
+    // antes de contar el primer fallo (SPEC-57).
+    if (this.checking.of(key) >= LINKS_AT_ONCE)
+      throw blocked(
+        { scope: 'business', until: Date.now() + 60_000 },
+        response,
+      );
+    return this.checking.run(key, () =>
+      this.linkNow(input, origin, business, key, response),
+    );
+  }
 
+  private async linkNow(
+    input: { businessCode: string; pin: string },
+    origin: PinOrigin,
+    business: Awaited<ReturnType<ScreensService['businessOf']>>,
+    key: string,
+    response: Response,
+  ) {
+    const { device, ip } = origin;
     const screen =
       business && isValidScreenPin(input.pin)
         ? await this.screens.screenOfPin(

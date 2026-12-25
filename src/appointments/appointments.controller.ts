@@ -112,9 +112,13 @@ export class AppointmentsController {
     return this.appointmentsService.search(user, dto);
   }
 
-  /** La llave de acción, y además Citas o Agenda (en el service). */
+  /**
+   * Los médicos con cupo ese día. La usan «Cambiar profesional» y «Nueva cita»:
+   * por eso basta Citas o Agenda (SPEC-57). Antes pedía la llave de cambiar
+   * profesional, y a la admisionista «Nueva cita» no le cargaba nunca.
+   */
   @Get('target-professionals')
-  @RequireSection(SECTION_CHANGE_PROFESSIONAL)
+  @RequireSection('appointments', 'agenda')
   targetProfessionals(
     @GetUser() user: AuthenticatedUser,
     @Query() query: DayDto,

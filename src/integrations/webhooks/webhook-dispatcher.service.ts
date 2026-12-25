@@ -8,6 +8,11 @@ import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
 import { Business } from '../../businesses/entities/business.entity';
+import {
+  outgoingRequest,
+  OutgoingTimeout,
+} from '../../common/helpers/outgoing-request';
+import { InternalAddressError } from '../../common/helpers/private-network';
 import { EVENTS } from '../../security/interfaces/security-events';
 import { SecretsService } from '../../security/secrets.service';
 import { SecurityEventsService } from '../../security/security-events.service';
@@ -17,7 +22,6 @@ import { Integration } from '../entities/integration.entity';
 import { EventEnvelope, toEnvelope } from '../helpers/envelope';
 import { signatureHeader } from '../helpers/signature';
 import { ulid } from '../helpers/ulid';
-import { resolvesToPublic } from '../helpers/webhook-url';
 import { DeliveryStatus } from '../interfaces/delivery-status';
 import { IntegrationEventsService } from '../events/integration-events.service';
 
@@ -29,6 +33,12 @@ export const TIMEOUT_MS = 10_000;
 const POLL_MS = 2_000;
 const LEASE_SECONDS = 60;
 const CLAIM = 50;
+/**
+ * Lo que gasta como mucho una conexión en cada vuelta (SPEC-57). Un sistema que
+ * tarda 10 s en contestar retenía los avisos de todos los negocios, y al pasar
+ * del préstamo los suyos se mandaban dos veces.
+ */
+const TURN_MS = 15_000;
 
 export interface SendResult {
   delivered: boolean;
@@ -126,10 +136,14 @@ export class WebhookDispatcherService
           .findBy({ id: In(list.map((d) => d.eventId)) });
         const byId = new Map(events.map((e) => [e.id, e]));
         const code = await this.businessCode(integration.businessId);
+        const until = Date.now() + TURN_MS;
         // En orden de evento, uno a la vez por conexión.
-        for (const delivery of list.sort((a, b) =>
-          a.eventId < b.eventId ? -1 : 1,
-        )) {
+        const inOrder = list.sort((a, b) => (a.eventId < b.eventId ? -1 : 1));
+        for (const [at, delivery] of inOrder.entries()) {
+          if (Date.now() > until) {
+            await this.giveBack(inOrder.slice(at));
+            break;
+          }
           const event = byId.get(delivery.eventId);
           if (!event) {
             await this.finish(
@@ -152,6 +166,16 @@ export class WebhookDispatcherService
       }),
     );
     this.again = claimed.length === CLAIM;
+  }
+
+  /** Las que no alcanzaron su turno vuelven a la fila, sin contar un intento. */
+  private async giveBack(deliveries: IntegrationDelivery[]) {
+    await this.dataSource
+      .getRepository(IntegrationDelivery)
+      .update(
+        { id: In(deliveries.map((d) => d.id)) },
+        { nextAttemptAt: new Date() },
+      );
   }
 
   private async finish(
@@ -263,21 +287,17 @@ export class WebhookDispatcherService
         ms: 0,
         error: 'Sin URL o sin secreto.',
       };
-    if (!(await resolvesToPublic(url, this.isDev)))
-      return {
-        delivered: false,
-        statusCode: null,
-        ms: Date.now() - started,
-        error: 'La URL resuelve a una dirección interna.',
-      };
     const body = JSON.stringify(envelope);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const failure = (error: string): SendResult => ({
+      delivered: false,
+      statusCode: null,
+      ms: Date.now() - started,
+      error,
+    });
     try {
-      const response = await fetch(url, {
+      const { status } = await outgoingRequest({
         method: 'POST',
-        redirect: 'manual',
-        signal: controller.signal,
+        url: new URL(url),
         headers: {
           'Content-Type': 'application/json',
           'User-Agent': 'DigiTurno-Webhooks/1',
@@ -287,31 +307,28 @@ export class WebhookDispatcherService
           'X-DigiTurno-Signature': signatureHeader(secret, body),
         },
         body,
+        timeoutMs: TIMEOUT_MS,
+        // Lo que contesten no interesa: solo el código.
+        maxBytes: 0,
+        allowPrivate: this.isDev,
       });
-      // No se lee el cuerpo entero: solo se descarta.
-      void response.body?.cancel().catch(() => undefined);
       const ms = Date.now() - started;
-      const delivered = response.status >= 200 && response.status < 300;
-      return delivered
-        ? { delivered, statusCode: response.status, ms }
+      return status >= 200 && status < 300
+        ? { delivered: true, statusCode: status, ms }
         : {
-            delivered,
-            statusCode: response.status,
+            delivered: false,
+            statusCode: status,
             ms,
-            error: `Respondió ${response.status}.`,
+            error: `Respondió ${status}.`,
           };
     } catch (error) {
-      const aborted = (error as Error)?.name === 'AbortError';
-      return {
-        delivered: false,
-        statusCode: null,
-        ms: Date.now() - started,
-        error: aborted
+      if (error instanceof InternalAddressError)
+        return failure('La URL resuelve a una dirección interna.');
+      return failure(
+        error instanceof OutgoingTimeout
           ? `No respondió en ${TIMEOUT_MS / 1000} s.`
-          : `No se pudo conectar: ${(error as Error)?.message ?? error}`,
-      };
-    } finally {
-      clearTimeout(timeout);
+          : `No se pudo conectar: ${(error as Error)?.message ?? String(error)}`,
+      );
     }
   }
 
