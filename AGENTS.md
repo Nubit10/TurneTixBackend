@@ -144,8 +144,18 @@ nunca salen a una institución ni a la página pública. Fuera de dev,
 interna, consultorios sin sala y velocidad) **implementada** y atacada en una copia de la base; falta la
 puerta real (nginx y HTTPS en la VPS). En producción: `STAGE=prod`, `TRUST_PROXY=1` y `JWT_SECRET` de 32
 letras o más (sin él no arranca); guía en `docs/despliegue.md` del frontend.
-**SPEC-52 a 57 están en GitHub** (`main`) desde el 2026-12-25, a pedido del dueño.
-La API del 3010 corre con el código hasta SPEC-51 (arrancada el 2026-12-22 con `node dist/main`, con el túnel de ngrok). Lo de
+**SPEC-58** (el dueño fija el horario del soporte y los días que cierra; los avisos de tickets se
+reintentan, esperan una semana y suenan a toda hora) **implementada**: tabla `support_hours`,
+`GET/PUT /platform/support/hours`. v2: fuera de servicio no entran tickets ni mensajes (409
+`support_off_hours`), salvo con `acceptsOffHours` o prioridad. Fuera de dev,
+`scripts/sql/spec58-horario-de-soporte.sql` antes de desplegar.
+**SPEC-59** (chat del soporte: escribiendo, en línea y saludo automático) **implementada**: señales sin
+guardar en `src/realtime/helpers/live-signals.ts`, `POST …/tickets/:id/typing`, `other` y `automatic`.
+Fuera de dev, `scripts/sql/spec59-chat-del-soporte.sql` antes de desplegar.
+**SPEC-60** (`GET /my-plan` completo y sin precios, y `business.institution` en los tickets)
+**implementada**: solo campos nuevos, sin SQL.
+**SPEC-52 a 60 están en GitHub** (`main`) desde el 2026-12-25, a pedido del dueño.
+La API del 3010 corre con el código hasta SPEC-60 (2026-12-25). Lo de
 antes, en `D:\MVPs\DigiTurno\respaldos`: `antes-de-spec49-y-50-2026-12-22.dump` y `dist-spec48-2026-12-22/`.
 SPEC-34 (conector que entra al sistema del negocio y trae la agenda)
 **verificada** (D2 solo agenda, D3 uno por negocio): `src/integrations/connector`,
@@ -284,34 +294,34 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-52](docs/specs/SPEC-52-backend-y-frontend-al-dia.md) | El backend al día con el frontend: textos, cartelera y versión liviana | implementada | `serviceName` siempre completo; `program` y `specialty` con su abreviatura; `presentation` y `show` se guardan pero ya no cambian nada; columnas de fábrica `patient` y `office`; la liviana va por el número de la puerta, 1 columna hasta 5 y 2 desde 6, nombres largos en dos renglones; «sala» y «ventanillas» en los mensajes. Sin rutas, campos ni columnas nuevas. Falta un llamado real en un televisor |
 | [SPEC-53](docs/specs/SPEC-53-voces-para-elegir-y-audio-listo.md) | Cuatro voces para elegir y el audio listo desde la llegada | implementada | Supertonic 3 en un proceso aparte (`voz/`, `npm run voz:instalar`), sin llaves; voces en `voz/voces.json` y limpieza del audio; Piper queda de respaldo. `speaker` y `serverVoice.speakers`. Se prepara el audio de todos los que esperan: al llamar, 12 a 21 ms. Sin columnas nuevas. Falta la aprobación de las voces y la VPS |
 | [SPEC-54](docs/specs/SPEC-54-un-solo-ingreso-y-dibujo-del-lugar.md) | Un solo ingreso, la contraseña propia en Usuarios y el dibujo del lugar | implementada | Descarta la SPEC-33. `PATCH /users/:id` pide `currentPassword` para la contraseña propia; `slots[].icon` (`tooth`, `stethoscope`, `null` en ventanillas) en la cartelera y la liviana. 3 rutas menos. Fuera de dev: `scripts/sql/spec54-un-solo-ingreso.sql`. Falta verlo en un televisor |
-| [SPEC-55](docs/specs/SPEC-55-soporte-tecnico.md) | Soporte técnico: tickets, y avisos al dueño en la web y en el celular | implementada | `src/support` y `src/push`: `/support`, `/doctor/support`, `/platform/support` (SSE propio) y `/platform/push`. Solo cierra el super administrador; al cerrar se borran los archivos del disco, el texto queda. Lunes a viernes 8–12 y 14–18, sin festivos; con prioridad sigue fuera de horario. Web Push sin librerías ni terceros. Fuera de dev: `scripts/sql/spec55-soporte.sql`. Falta un celular real |
+| [SPEC-55](docs/specs/SPEC-55-soporte-tecnico.md) | Soporte técnico: tickets, y avisos al dueño en la web y en el celular | implementada | `src/support` y `src/push`: `/support`, `/doctor/support`, `/platform/support` (SSE propio) y `/platform/push`. Solo cierra el super administrador; al cerrar se borran los archivos del disco, el texto queda. El horario, en la SPEC-58; con prioridad sigue fuera de horario. Web Push sin librerías ni terceros. Fuera de dev: `scripts/sql/spec55-soporte.sql`. Falta un celular real |
 | [SPEC-56](docs/specs/SPEC-56-clientes-planes-pagos-y-sedes.md) | Clientes, planes, pagos y sedes | implementada | `src/platform` y `src/plan-limits`: `/platform/{overview,clients,sites,payments,plans,billing-settings,users}`, `/my-sites` y `/my-plan`. Suspender es una orden del dueño (`business_inactive`); vencido el plazo no se crean usuarios, consultorios ni televisores (`plan_restricted`). Al arrancar, cada negocio viejo pasa a su propio cliente. Fuera de dev: `scripts/sql/spec56-clientes-y-planes.sql` |
 | [SPEC-57](docs/specs/SPEC-57-auditoria-completa.md) | Auditoría completa: lo que podía tumbar o engañar a la API | implementada | 243 rutas × 10 identidades, 14 493 entradas raras sin 500 y los ataques sin caídas, en una copia de la base; 604 unitarias. Reportes en un hilo aparte con topes, frenos por red (`networkOf`) y con intentos simultáneos (`in-flight`), `outgoing-request` para webhooks y conectores, `clean-input.pipe`, sala única para consultorios nuevos, `startup.ts`. Sin tablas, columnas ni rutas nuevas. Falta la VPS |
+| [SPEC-58](docs/specs/SPEC-58-horario-de-soporte-configurable.md) | El dueño fija el horario del soporte y ningún ticket se queda sin aviso | implementada | `support_hours` (una fila) y `GET/PUT /platform/support/hours`: semana con hasta 3 tramos por día, festivos y días especiales; `closure` y `upcoming` en `schedule`. Avisos con 3 intentos, espera de 7 días y sonido a toda hora (`ringOffHours`). Probada con un Chrome real: el aviso sale en menos de 1 s. v2: cerrado fuera de servicio (`receiving`, 409 `support_off_hours`), con `acceptsOffHours` para recibir. Falta un celular real |
+| [SPEC-59](docs/specs/SPEC-59-chat-del-soporte-en-vivo.md) | El chat del soporte en vivo: escribiendo, en línea y saludo | implementada | `support.typing` y `support.presence` por los canales SSE que ya había, sin número ni repetición; `POST …/tickets/:id/typing` en las tres puertas; `other: { person, online }` en el detalle; 10 s de espera antes de salir de línea. Saludo por la hora al abrir y con el primer mensaje de cada día (`isAutomatic`), que no cuenta como respuesta. 31 comprobaciones en una copia + 629 unitarias. Fuera de dev: `scripts/sql/spec59-chat-del-soporte.sql` |
+| [SPEC-60](docs/specs/SPEC-60-plan-visible-y-origen-del-ticket.md) | La institución ve su plan completo y el ticket dice de qué institución viene | implementada | `GET /my-plan` con lo que incluye el plan (`base` si contiene a otro), vigencia, `awaitingFirstPayment` y uso por sede; nunca precios. `business.institution` en los tickets, en la búsqueda y en los avisos. Sin tablas, columnas ni rutas nuevas. Probada en una copia + 635 unitarias |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-25** — La institución ve su plan completo y el ticket dice de qué institución viene (pedido del
+  dueño). SPEC-60 implementada y probada en una copia de la base, con la SPEC-72 del frontend. 635 unitarias.
+  En GitHub.
+
+- **2026-12-25** — Soporte cerrado fuera de servicio (SPEC-58 v2) y chat en vivo: escribiendo, en línea y
+  saludo automático (SPEC-59), pedidos del dueño. Probados en una copia de la base con las SPEC-70 y 71 del
+  frontend. 629 unitarias. En GitHub.
+
+- **2026-12-25** — El dueño fija el horario del soporte (pedido suyo) y revisión de sus avisos. SPEC-58
+  implementada y probada en vivo contra la base local, con la SPEC-70 del frontend: horario, tickets de
+  cada rol, chat y avisos en un Chrome real. 619 unitarias. En GitHub. Falta un celular real (HTTPS).
 
 - **2026-12-25** — Auditoría completa (pedido del dueño). SPEC-57 implementada y atacada en copias de la
   base, con la SPEC-69 del frontend. 604 unitarias. En GitHub. Faltan nginx y HTTPS en la VPS.
 
 - **2026-12-24** — Soporte técnico, clientes, planes, pagos y sedes (pedido del dueño). SPEC-55 y 56
   implementadas y probadas en vivo contra la base local, con las SPEC-66, 67 y 68 del frontend y una
-  prueba de usabilidad por tareas. 543 unitarias. Sin commit. Faltan la revisión del dueño y un aviso
+  prueba de usabilidad por tareas. 543 unitarias. En GitHub. Faltan la revisión del dueño y un aviso
   en un celular real (HTTPS).
-
-- **2026-12-24** — Limpieza pedida por el dueño: solo se entra con cuentas de Turnetix, la contraseña
-  propia se cambia en Usuarios y el televisor distingue odontología con un diente. SPEC-54
-  implementada y probada en vivo contra la base local, con la SPEC-65 del frontend. Falta un
-  televisor vinculado.
-
-- **2026-12-23** — Voces naturales (pedido del dueño: «dos de hombres y dos de mujeres» y «que se
-  construya la voz» al llegar el paciente). SPEC-53 implementada y probada en vivo contra la base
-  local, y el instalador también en Ubuntu. Falta que el dueño apruebe las voces, medir en la VPS
-  y un llamado en un televisor vinculado.
-
-- **2026-12-23** — El backend al día con el frontend (pedido del dueño: «que todo cuadre»).
-  SPEC-52: aplicados los tres pedidos que el frontend tenía pendientes, y las abreviaturas de
-  programas y especialidades, que se guardaban sin llegar al televisor. Mismas 207 rutas en los
-  dos lados. Falta un llamado real en un televisor vinculado.
 
 ---
 

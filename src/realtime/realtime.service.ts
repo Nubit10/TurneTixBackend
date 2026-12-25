@@ -23,6 +23,7 @@ import {
   limitFrom,
 } from './helpers/capacity';
 import { RealtimeHub } from './helpers/hub';
+import { LiveSignals, type SignalListener } from './helpers/live-signals';
 import {
   CLIENT_RETRY_MS,
   HEARTBEAT_MS,
@@ -34,10 +35,12 @@ import {
   type ControlMessage,
   HEARTBEAT,
   type LiveMessage,
+  type LiveSignal,
   PLATFORM_CHANNEL,
   type RealtimeEvent,
   SCREEN_UNLINKED,
   SESSION_CLOSED,
+  SUPPORT_PERSON,
 } from './interfaces/realtime-event';
 
 export const CHANNEL_FULL =
@@ -64,6 +67,8 @@ export interface OpenChannel {
    * aviso pasa tal cual: mejor de más que callar un llamado.
    */
   adapt?: (event: RealtimeEvent) => RealtimeEvent | null;
+  /** De quién es y qué señales oye (SPEC-59). Sin esto, ninguna: el televisor. */
+  signals?: Omit<SignalListener, 'send'>;
 }
 
 /** Una fila (servicio + médico) que cambió. */
@@ -89,6 +94,9 @@ export class RealtimeService implements OnModuleDestroy {
     this.logger.warn(
       `Una conexión falló al recibir un aviso: ${error instanceof Error ? error.message : String(error)}`,
     ),
+  );
+  private readonly signals = new LiveSignals((person, online) =>
+    this.announcePresence(person, online),
   );
   private readonly capacity: Capacity;
   private readonly trustProxy: boolean;
@@ -127,6 +135,7 @@ export class RealtimeService implements OnModuleDestroy {
 
   onModuleDestroy() {
     for (const timer of this.midnightTimers.values()) clearTimeout(timer);
+    this.signals.stop();
   }
 
   // --- Publicar ---
@@ -163,6 +172,24 @@ export class RealtimeService implements OnModuleDestroy {
         );
       }
     }
+  }
+
+  // --- Señales: lo de ahora, que no se guarda (SPEC-59) ---
+
+  signal(channel: string, signal: LiveSignal): void {
+    this.signals.send(channel, signal);
+  }
+
+  isOnline(person: string): boolean {
+    return this.signals.isOnline(person);
+  }
+
+  /** El dueño, a todos los negocios; los demás, solo a él. */
+  private announcePresence(person: string, online: boolean) {
+    const signal = { type: 'support.presence', person, online } as const;
+    const channels =
+      person === SUPPORT_PERSON ? this.signals.listening() : [PLATFORM_CHANNEL];
+    for (const channel of channels) this.signal(channel, signal);
   }
 
   /** Un `queue.changed` por fila distinta, no por cita. */
@@ -368,6 +395,13 @@ export class RealtimeService implements OnModuleDestroy {
       for (const { event, mark: m } of missed ?? []) deliver(event, m);
       send({ type: 'channel.ready', upToDate: Array.isArray(missed) });
       releases.push(this.hub.subscribe(input.businessId, deliver));
+      if (input.signals)
+        releases.push(
+          this.signals.join(input.businessId, {
+            ...input.signals,
+            send: (signal) => send(signal),
+          }),
+        );
       const beat = setInterval(() => send(HEARTBEAT), HEARTBEAT_MS);
       releases.push(() => clearInterval(beat));
       const recycle = setTimeout(

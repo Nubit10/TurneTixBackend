@@ -118,6 +118,15 @@ export class SupportController {
     return this.support.readMine(requesterOf(user), id);
   }
 
+  @Post('tickets/:id/typing')
+  @HttpCode(204)
+  typing(
+    @GetUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.support.typing(requesterOf(user), id);
+  }
+
   @Get('files/:messageId')
   async file(
     @GetUser() user: AuthenticatedUser,

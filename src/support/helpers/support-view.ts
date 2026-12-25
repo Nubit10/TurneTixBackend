@@ -23,6 +23,8 @@ export function stateOf(
 export interface SupportMessageView {
   id: string;
   fromSupport: boolean;
+  /** Respondió solo el sistema, no una persona. */
+  automatic: boolean;
   authorName: string;
   text: string;
   /** `available: false`: el ticket se cerró y el archivo se borró. */
@@ -48,7 +50,10 @@ export interface SupportTicketView {
   unread: number;
   business: {
     id: string;
+    /** La sede desde la que se escribe. */
     name: string;
+    /** La institución de esa sede; con una sola, suele llamarse igual. */
+    institution: string;
     city: string | null;
     department: string | null;
   };
@@ -57,6 +62,10 @@ export interface SupportTicketView {
   createdAt: string;
   closedAt: string | null;
 }
+
+/** «Sede Principal» no dice de quién es el ticket: el nombre lo da la institución. */
+export const institutionOf = ({ business }: SupportTicket): string =>
+  business?.organization?.name ?? business?.name ?? '';
 
 export function ticketView(
   ticket: SupportTicket,
@@ -79,6 +88,7 @@ export function ticketView(
     business: {
       id: ticket.businessId,
       name: ticket.business?.name ?? '',
+      institution: institutionOf(ticket),
       city: ticket.business?.city ?? null,
       department: ticket.business?.department ?? null,
     },
@@ -100,6 +110,7 @@ export function messageView(
   return {
     id: message.id,
     fromSupport: message.fromSupport,
+    automatic: message.isAutomatic,
     // El cliente habla con Turnetix, no con la cuenta de una persona.
     authorName:
       viewer !== 'support' && message.fromSupport

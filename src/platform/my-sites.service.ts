@@ -8,7 +8,8 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 import { Ticket } from '../tickets/entities/ticket.entity';
 import { ClientReaderService } from './client-reader.service';
-import { ClientStatus } from './interfaces/billing';
+import { Plan } from './entities/plan.entity';
+import { basePlanName, myPlanOf, NO_PLAN } from './helpers/my-plan';
 
 const ONLY_OWNER = 'Solo el dueño de la institución puede ver todas las sedes.';
 
@@ -63,22 +64,22 @@ export class MySitesService {
     return { institution: client.name, sites };
   }
 
-  /** Cómo va el plan de su institución, para el administrador. Sin precios. */
+  /** El plan de su institución y lo que incluye, para el administrador. Sin precios. */
   async plan(user: AuthenticatedUser) {
     const businessId = requireBusiness(user);
     const account = await this.planLimits.accountOf(businessId);
-    const devices = await this.reader.devicesOf([businessId]);
-    return {
-      status: account?.status ?? ClientStatus.NO_PLAN,
-      daysLeft: account?.daysLeft ?? null,
-      expiresOn: account?.organization.expiresOn ?? null,
-      graceEndsOn: account?.graceEndsOn ?? null,
-      planName: account?.organization.plan?.name ?? null,
-      contractedScreens: account?.organization.planId
-        ? account.site.contractedScreens
-        : null,
-      linkedScreens: devices.get(businessId)?.linked ?? 0,
-    };
+    if (!account) return NO_PLAN;
+    const plan = account.organization.plan ?? null;
+    const baseName = plan && basePlanName(plan.features)?.toLowerCase();
+    const [client, plans] = await Promise.all([
+      this.reader.one(account.organization.id),
+      baseName ? this.manager.find(Plan) : Promise.resolve<Plan[]>([]),
+    ]);
+    const base = plans.find(
+      (p) => p.id !== plan?.id && p.name.toLowerCase() === baseName,
+    );
+    const viewer = { businessId, seesAllSites: isOwner(user) };
+    return myPlanOf(client, plan, viewer, base);
   }
 
   private async todayOf(

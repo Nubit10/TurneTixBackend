@@ -28,6 +28,10 @@ export class SupportMessage {
   @Column('bool')
   fromSupport: boolean;
 
+  /** El saludo que respondió solo (SPEC-59): no es de una persona. */
+  @Column('bool', { default: false })
+  isAutomatic: boolean;
+
   @Column('varchar', { length: 160 })
   authorName: string;
 

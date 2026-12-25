@@ -115,6 +115,15 @@ export class DoctorSupportController {
     return this.support.readMine(requesterOf(doctor), id);
   }
 
+  @Post('tickets/:id/typing')
+  @HttpCode(204)
+  typing(
+    @GetDoctor() doctor: DoctorSession,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.support.typing(requesterOf(doctor), id);
+  }
+
   @Get('files/:messageId')
   async file(
     @GetDoctor() doctor: DoctorSession,

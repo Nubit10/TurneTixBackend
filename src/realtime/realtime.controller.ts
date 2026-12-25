@@ -4,7 +4,11 @@ import type { Request, Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { UserRole } from '../auth/interfaces/user-role';
-import { eventForPerson } from './interfaces/realtime-event';
+import {
+  eventForPerson,
+  personKey,
+  signalForPerson,
+} from './interfaces/realtime-event';
 import { RealtimeService } from './realtime.service';
 
 /** El canal en vivo del personal (SPEC-18): admisiones, Citas, "Turnos en curso". */
@@ -24,13 +28,18 @@ export class RealtimeController {
     @Ip() ip: string,
     @Req() request: Request,
   ) {
+    const person = personKey({ userId });
+    const seesAll = role === UserRole.ADMIN;
     return this.realtime.open({
       businessId,
       ip: ip || null,
       mark: lastEventId || since || null,
       response: request.res as Response,
-      adapt: (event) =>
-        eventForPerson(event, { userId, seesAll: role === UserRole.ADMIN }),
+      adapt: (event) => eventForPerson(event, { userId, seesAll }),
+      signals: {
+        person,
+        hears: (signal) => signalForPerson(signal, { person, seesAll }),
+      },
     });
   }
 }

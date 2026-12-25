@@ -21,7 +21,11 @@ import {
   DoctorSessionService,
 } from '../doctor-access/doctor-session.service';
 import type { Request, Response } from 'express';
-import { eventForPerson } from '../realtime/interfaces/realtime-event';
+import {
+  eventForPerson,
+  personKey,
+  signalForPerson,
+} from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
 import { DoctorSessionGuard } from '../doctor-access/guards/doctor-session.guard';
 import { TicketStatus } from '../tickets/interfaces/ticket-status';
@@ -60,6 +64,7 @@ export class DoctorDeskController {
     @Ip() ip: string,
     @Req() request: Request,
   ) {
+    const person = personKey({ professionalId: doctor.professionalId });
     return this.realtime.open({
       businessId: doctor.businessId,
       ip: ip || null,
@@ -70,6 +75,10 @@ export class DoctorDeskController {
       ),
       adapt: (event) =>
         eventForPerson(event, { professionalId: doctor.professionalId }),
+      signals: {
+        person,
+        hears: (signal) => signalForPerson(signal, { person }),
+      },
     });
   }
 

@@ -142,6 +142,36 @@ export function eventForPerson(
   return mine ? event : null;
 }
 
+/**
+ * Lo que pasa ahora mismo en el soporte y no se guarda (SPEC-59). Solo a las
+ * conexiones que dicen de quién son: los televisores no lo reciben. Nunca lleva
+ * lo que se está escribiendo.
+ */
+export type LiveSignal =
+  /** Del otro lado escriben en ese ticket; `person`, quien lo abrió. */
+  | { type: 'support.typing'; ticketId: string; person: string }
+  /** Alguien abrió o cerró Turnetix. */
+  | { type: 'support.presence'; person: string; online: boolean };
+
+/** El dueño, para quien pide ayuda. */
+export const SUPPORT_PERSON = 'support';
+
+/** Quién es en las señales: el personal por su cuenta y el médico por su ficha. */
+export const personKey = (of: {
+  userId?: string | null;
+  professionalId?: string | null;
+}): string =>
+  of.userId ? `user:${of.userId}` : `doctor:${of.professionalId ?? ''}`;
+
+/** Lo que oye una persona de un negocio: sus tickets, y si el soporte está. */
+export const signalForPerson = (
+  signal: LiveSignal,
+  me: { person: string; seesAll?: boolean },
+): boolean =>
+  signal.type === 'support.presence'
+    ? signal.person === SUPPORT_PERSON
+    : Boolean(me.seesAll) || signal.person === me.person;
+
 export type ControlMessage =
   | { type: 'heartbeat' }
   | { type: 'channel.ready'; upToDate: boolean }
@@ -149,7 +179,7 @@ export type ControlMessage =
   /** Solo al televisor: lo desvincularon; vuelve al PIN y no reconecta (SPEC-20). */
   | { type: 'screen.unlinked' };
 
-export type LiveMessage = RealtimeEvent | ControlMessage;
+export type LiveMessage = RealtimeEvent | LiveSignal | ControlMessage;
 
 export const HEARTBEAT: ControlMessage = { type: 'heartbeat' };
 export const SESSION_CLOSED: ControlMessage = { type: 'session.closed' };

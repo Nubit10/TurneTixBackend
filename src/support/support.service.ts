@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -19,7 +20,9 @@ import { searchText } from '../appointments/helpers/schedule';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PushService } from '../push/push.service';
 import {
+  personKey,
   PLATFORM_CHANNEL,
+  SUPPORT_PERSON,
   type SupportChange,
 } from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -31,7 +34,8 @@ import type { CreateSupportTicketDto } from './dto/support-ticket.dto';
 import { SupportMessage } from './entities/support-message.entity';
 import { SupportTicket } from './entities/support-ticket.entity';
 import { nextPreview, SUPPORT_LIMITS } from './helpers/support-files';
-import { supportSchedule } from './helpers/support-hours';
+import { greetingText, isNewDay } from './helpers/support-greeting';
+import { closedText } from './helpers/support-hours';
 import {
   messageView,
   stateOf,
@@ -46,6 +50,7 @@ import {
   type StoredSupportFile,
   SupportFilesService,
 } from './support-files.service';
+import { SupportHoursService } from './support-hours.service';
 
 /** Lo que se escribe: con texto, con archivo, o con los dos. */
 export interface SupportDraft {
@@ -62,23 +67,27 @@ const NOT_FOUND = 'Ese ticket no existe.';
 const FILE_NOT_FOUND = 'Ese archivo ya no está disponible.';
 const CLOSED = 'Este ticket ya está cerrado. Si necesitas algo más, abre otro.';
 export const SUPPORT_PAUSED = 'support_paused';
+export const SUPPORT_OFF_HOURS = 'support_off_hours';
 const PAGE = 30;
 const MAX_PAGE = 100;
 
 const ACCENTED = 'ÁÀÄÂÉÈËÊÍÌÏÎÓÒÖÔÚÙÜÛÑáàäâéèëêíìïîóòöôúùüûñ';
 const PLAIN = 'AAAAEEEEIIIIOOOOUUUUNaaaaeeeeiiiioooouuuun';
 /** Dónde busca el dueño, sin tildes ni mayúsculas (como en Citas). */
-const SEARCHED = `lower(translate(concat_ws(' ', b.name, b.city, b.department, t."requesterName", '#' || t.number), '${ACCENTED}', '${PLAIN}'))`;
+const SEARCHED = `lower(translate(concat_ws(' ', o.name, b.name, b.city, b.department, t."requesterName", '#' || t.number), '${ACCENTED}', '${PLAIN}'))`;
 
 /** El soporte técnico (SPEC-55): tickets entre las personas de un negocio y el dueño. */
 @Injectable()
 export class SupportService {
+  private readonly logger = new Logger(SupportService.name);
+
   constructor(
     @InjectRepository(SupportTicket)
     private readonly tickets: Repository<SupportTicket>,
     @InjectRepository(SupportMessage)
     private readonly messages: Repository<SupportMessage>,
     private readonly files: SupportFilesService,
+    private readonly hours: SupportHoursService,
     private readonly realtime: RealtimeService,
     private readonly push: PushService,
   ) {}
@@ -91,18 +100,19 @@ export class SupportService {
    */
   async mySummary(requester: SupportRequester) {
     const mine = ownedBy(requester);
-    const [unread, open] = await Promise.all([
+    const [schedule, unread, open] = await Promise.all([
+      this.hours.schedule(),
       this.tickets.sum('unreadByRequester', mine),
       this.tickets.countBy({ ...mine, status: SupportStatus.OPEN }),
     ]);
-    return { schedule: supportSchedule(), unread: unread ?? 0, open };
+    return { schedule, unread: unread ?? 0, open };
   }
 
   async myTickets(requester: SupportRequester, query: ListMySupportTicketsDto) {
-    const schedule = supportSchedule();
+    const schedule = await this.hours.schedule();
     const [items, total] = await this.tickets.findAndCount({
       where: query.scope === 'all' ? visibleTo(requester) : ownedBy(requester),
-      relations: { business: true },
+      relations: { business: { organization: true } },
       order: { status: 'ASC', lastMessageAt: 'DESC' },
       ...pageOf(query),
     });
@@ -121,6 +131,7 @@ export class SupportService {
     { topic, text }: CreateSupportTicketDto,
     file?: IncomingSupportFile,
   ) {
+    const schedule = await this.assertReceiving();
     const open = await this.tickets.countBy({
       ...ownedBy(requester),
       status: SupportStatus.OPEN,
@@ -150,6 +161,7 @@ export class SupportService {
           text,
           stored,
         );
+        await greet(m, created, greetingText(schedule));
         return created;
       }),
     );
@@ -169,7 +181,20 @@ export class SupportService {
       throw new ForbiddenException(
         'Este ticket lo abrió otra persona: puedes leerlo, pero no escribir en él. Abre uno tuyo.',
       );
-    await this.append(id, { fromSupport: false, name: requester.name }, draft);
+    // El dueño decidió seguir los de prioridad: su conversación no se corta.
+    const schedule = ticket.isPriority
+      ? await this.hours.schedule()
+      : await this.assertReceiving();
+    const greeting =
+      schedule.attending && isNewDay(ticket.lastMessageAt)
+        ? greetingText(schedule)
+        : null;
+    await this.append(
+      id,
+      { fromSupport: false, name: requester.name },
+      draft,
+      greeting,
+    );
     this.announce(ticket, 'asked');
     // Varios mensajes seguidos: un solo aviso hasta que el dueño lo lea.
     if (ticket.unreadBySupport === 0) void this.notifyOwner(id, false);
@@ -180,6 +205,12 @@ export class SupportService {
     const ticket = await this.find(id, visibleTo(requester));
     if (viewerOf(requester, ticket) === 'requester' && ticket.unreadByRequester)
       await this.tickets.update({ id }, { unreadByRequester: 0 });
+  }
+
+  /** «Escribiendo…», para el dueño. Sin guardar nada. */
+  async typing(requester: SupportRequester, id: string) {
+    const ticket = await this.find(id, ownedBy(requester));
+    this.showTyping(PLATFORM_CHANNEL, ticket);
   }
 
   myFile(requester: SupportRequester, messageId: string) {
@@ -196,7 +227,7 @@ export class SupportService {
       .where('t.status = :status', { status: SupportStatus.OPEN })
       .getRawOne<{ open: string; unread: string }>();
     return {
-      schedule: supportSchedule(),
+      schedule: await this.hours.schedule(),
       open: Number(row?.open ?? 0),
       unread: Number(row?.unread ?? 0),
     };
@@ -204,12 +235,13 @@ export class SupportService {
 
   /** Primero los que tienen prioridad; después, por el último mensaje. */
   async list(query: ListSupportTicketsDto) {
-    const schedule = supportSchedule();
+    const schedule = await this.hours.schedule();
     const status = query.status ?? SupportStatus.OPEN;
     const { take, skip } = pageOf(query);
     const found = this.tickets
       .createQueryBuilder('t')
       .innerJoinAndSelect('t.business', 'b')
+      .leftJoinAndSelect('b.organization', 'o')
       .where('t.status = :status', { status });
     // Cada palabra por su lado: «chinu portero ana» también encuentra.
     searchText(query.q ?? '')
@@ -240,7 +272,7 @@ export class SupportService {
 
   async answer(user: AuthenticatedUser, id: string, draft: SupportDraft) {
     const ticket = await this.find(id);
-    if (stateOf(ticket, supportSchedule().attending) === 'paused')
+    if (stateOf(ticket, (await this.hours.schedule()).attending) === 'paused')
       throw new ConflictException({
         statusCode: HttpStatus.CONFLICT,
         code: SUPPORT_PAUSED,
@@ -250,6 +282,11 @@ export class SupportService {
     await this.append(id, { fromSupport: true, name: user.fullName }, draft);
     this.announce(ticket, 'answered');
     return this.ticket(id);
+  }
+
+  async ownerTyping(id: string) {
+    const ticket = await this.find(id);
+    this.showTyping(ticket.businessId, ticket);
   }
 
   async readByOwner(id: string) {
@@ -313,17 +350,29 @@ export class SupportService {
 
   // --- Lo común ---
 
+  /** Fuera de horario el soporte está cerrado, salvo que el dueño quiera recibir (SPEC-58). */
+  private async assertReceiving() {
+    const schedule = await this.hours.schedule();
+    if (schedule.receiving) return schedule;
+    throw new ConflictException({
+      statusCode: HttpStatus.CONFLICT,
+      code: SUPPORT_OFF_HOURS,
+      message: closedText(schedule),
+    });
+  }
+
   private async find(id: string, where: FindOptionsWhere<SupportTicket> = {}) {
     const ticket = await this.tickets.findOne({
       where: { ...where, id },
-      relations: { business: true },
+      relations: { business: { organization: true } },
     });
     if (!ticket) throw new NotFoundException(NOT_FOUND);
     return ticket;
   }
 
   private async detail(ticket: SupportTicket, viewer: SupportViewer) {
-    const schedule = supportSchedule();
+    const schedule = await this.hours.schedule();
+    const other = viewer === 'support' ? personKey(ticket) : SUPPORT_PERSON;
     const messages = await this.messages.find({
       where: { ticketId: ticket.id },
       order: { createdAt: 'ASC', id: 'ASC' },
@@ -331,6 +380,8 @@ export class SupportService {
     return {
       schedule,
       limits: SUPPORT_LIMITS,
+      /** Con quién se habla, y si tiene Turnetix abierto ahora. */
+      other: { person: other, online: this.realtime.isOnline(other) },
       ticket: {
         ...ticketView(ticket, schedule.attending, viewer),
         messages: messages.map((m) => messageView(m, viewer)),
@@ -361,13 +412,19 @@ export class SupportService {
     }
   }
 
-  private async append(ticketId: string, author: Author, draft: SupportDraft) {
+  private async append(
+    ticketId: string,
+    author: Author,
+    draft: SupportDraft,
+    greeting: string | null = null,
+  ) {
     const stored = await this.prepare(draft);
     await this.keepingFile(stored, () =>
       this.tickets.manager.transaction(async (m) => {
         const ticket = await openTicket(m, ticketId);
         if (stored) await assertRoomForFile(m, ticketId);
         await write(m, ticket, author, draft.text, stored);
+        if (greeting) await greet(m, ticket, greeting);
       }),
     );
   }
@@ -390,6 +447,15 @@ export class SupportService {
     };
   }
 
+  private showTyping(channel: string, ticket: SupportTicket) {
+    if (ticket.status === SupportStatus.CLOSED) return;
+    this.realtime.signal(channel, {
+      type: 'support.typing',
+      ticketId: ticket.id,
+      person: personKey(ticket),
+    });
+  }
+
   /** A las pantallas abiertas del dueño y de esa institución. */
   private announce(ticket: SupportTicket, change: SupportChange) {
     const event = {
@@ -405,11 +471,16 @@ export class SupportService {
 
   /** Al celular y al computador del dueño, sin hacer esperar a quien escribe. */
   private async notifyOwner(id: string, isNew: boolean) {
-    const ticket = await this.find(id).catch(() => null);
-    if (ticket)
-      await this.push.notifyOwners(
-        ticketNotice(ticket, isNew, supportSchedule().attending),
+    try {
+      const ticket = await this.find(id);
+      const rings = await this.hours.ringsNow();
+      await this.push.notifyOwners(ticketNotice(ticket, isNew, rings));
+    } catch (error) {
+      this.logger.error(
+        `No se pudo avisar del ticket ${id}.`,
+        error instanceof Error ? error.stack : String(error),
       );
+    }
   }
 }
 
@@ -513,5 +584,27 @@ async function write(
       lastFromSupport: fromSupport,
       lastMessageAt: message.createdAt,
     },
+  );
+}
+
+/**
+ * El saludo automático (SPEC-59). Va después de lo que respondió y no cuenta
+ * como una respuesta: ni en la lista, ni como mensaje sin leer.
+ */
+async function greet(m: EntityManager, ticket: SupportTicket, text: string) {
+  const last = await m.findOneOrFail(SupportMessage, {
+    where: { ticketId: ticket.id },
+    order: { createdAt: 'DESC' },
+  });
+  await m.save(
+    m.create(SupportMessage, {
+      ticketId: ticket.id,
+      fromSupport: true,
+      isAutomatic: true,
+      authorName: 'Turnetix',
+      text,
+      // En la misma transacción los dos tendrían la misma hora.
+      createdAt: new Date(last.createdAt.getTime() + 1),
+    }),
   );
 }

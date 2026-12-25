@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Repository } from 'typeorm';
 import { UserRole } from '../auth/interfaces/user-role';
 import { SecretsService } from '../security/secrets.service';
@@ -38,10 +39,14 @@ export interface PushResult {
 
 const KEY_ID = 1;
 const TIMEOUT_MS = 10_000;
-/** Con el teléfono apagado, el aviso lo espera un día. */
-const TTL_SECONDS = 24 * 60 * 60;
+/** Con el equipo apagado, el aviso lo espera una semana: un fin de semana largo (SPEC-58). */
+const TTL_SECONDS = 7 * 24 * 60 * 60;
+/** Cuánto se espera antes de cada intento: un fallo pasajero no pierde el aviso (SPEC-58). */
+const ATTEMPT_WAITS_MS = [0, 5_000, 30_000];
 /** Ya no existe esa suscripción: borraron la app o quitaron el permiso. */
 const GONE = new Set([404, 410]);
+/** Un momento malo del servicio, no de la suscripción: vale la pena repetir. */
+const isTemporary = (status: number) => status === 429 || status >= 500;
 /** Si el dominio no se sabe (se activó en `localhost`). */
 const DEFAULT_SUBJECT = 'https://turnetix.invalid';
 const MAX_DEVICES = 10;
@@ -125,7 +130,7 @@ export class PushService {
       const devices = await this.devices.find({
         where: { user: { role: UserRole.SUPER_ADMIN, isActive: true } },
       });
-      if (devices.length) await this.send(devices, notice);
+      if (devices.length) await this.send(devices, notice, ATTEMPT_WAITS_MS);
     } catch (error) {
       this.logger.error(
         'No se pudo avisar al dueño.',
@@ -137,22 +142,40 @@ export class PushService {
   private async send(
     devices: PushSubscription[],
     notice: PushNotice,
+    waits: readonly number[] = [0],
   ): Promise<PushResult> {
     if (!devices.length) return { sent: 0, failed: 0 };
     const keys = await this.vapid();
     const results = await Promise.all(
-      devices.map((device) => this.sendTo(device, notice, keys)),
+      devices.map((device) =>
+        this.sendWithRetries(device, notice, keys, waits),
+      ),
     );
     const sent = results.filter(Boolean).length;
     return { sent, failed: results.length - sent };
+  }
+
+  private async sendWithRetries(
+    device: PushSubscription,
+    notice: PushNotice,
+    keys: VapidKeys,
+    waits: readonly number[],
+  ): Promise<boolean> {
+    for (const wait of waits) {
+      if (wait) await sleep(wait);
+      const result = await this.sendTo(device, notice, keys);
+      if (result !== 'retry') return result === 'sent';
+    }
+    return false;
   }
 
   private async sendTo(
     device: PushSubscription,
     notice: PushNotice,
     keys: VapidKeys,
-  ): Promise<boolean> {
+  ): Promise<'sent' | 'failed' | 'retry'> {
     const service = new URL(device.endpoint).hostname;
+    let status: number;
     try {
       const response = await fetch(device.endpoint, {
         method: 'POST',
@@ -172,22 +195,26 @@ export class PushService {
         body: new Uint8Array(encryptForDevice(JSON.stringify(notice), device)),
       });
       void response.body?.cancel().catch(() => undefined);
-      if (GONE.has(response.status)) {
-        await this.devices.delete({ id: device.id });
-        return false;
-      }
-      if (!response.ok) {
-        this.logger.warn(`${service} respondió ${response.status} a un aviso.`);
-        return false;
-      }
-      await this.devices.update({ id: device.id }, { lastSentAt: new Date() });
-      return true;
+      status = response.status;
     } catch (error) {
       this.logger.warn(
         `No se pudo enviar un aviso a ${service}: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return false;
+      return 'retry';
     }
+    if (GONE.has(status)) {
+      await this.devices.delete({ id: device.id });
+      return 'failed';
+    }
+    if (status < 200 || status >= 300) {
+      this.logger.warn(`${service} respondió ${status} a un aviso.`);
+      return isTemporary(status) ? 'retry' : 'failed';
+    }
+    // Ya salió: si la fecha no se puede guardar, no se repite el aviso.
+    await this.devices
+      .update({ id: device.id }, { lastSentAt: new Date() })
+      .catch(() => undefined);
+    return 'sent';
   }
 
   // --- Las llaves ---

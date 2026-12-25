@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -24,9 +25,13 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { UserRole } from '../auth/interfaces/user-role';
-import { PLATFORM_CHANNEL } from '../realtime/interfaces/realtime-event';
+import {
+  PLATFORM_CHANNEL,
+  SUPPORT_PERSON,
+} from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
 import { ListSupportTicketsDto } from './dto/list-support-tickets.dto';
+import { SupportHoursDto } from './dto/support-hours.dto';
 import { SupportMessageDto } from './dto/support-message.dto';
 import { SupportPriorityDto } from './dto/support-priority.dto';
 import { SupportTooLargeFilter } from './filters/support-too-large.filter';
@@ -37,6 +42,7 @@ import {
   withFile,
 } from './helpers/support-http';
 import { SupportFilesService } from './support-files.service';
+import { SupportHoursService } from './support-hours.service';
 import { SupportService } from './support.service';
 
 /** La bandeja del dueño: el soporte de todos los negocios (SPEC-55). */
@@ -47,6 +53,7 @@ export class PlatformSupportController {
   constructor(
     private readonly support: SupportService,
     private readonly files: SupportFilesService,
+    private readonly hours: SupportHoursService,
     private readonly realtime: RealtimeService,
   ) {}
 
@@ -62,12 +69,27 @@ export class PlatformSupportController {
       ip: ip || null,
       mark: lastEventId || since || null,
       response: request.res as Response,
+      signals: { person: SUPPORT_PERSON, hears: () => true },
     });
   }
 
   @Get('summary')
   summary() {
     return this.support.summary();
+  }
+
+  @Get('hours')
+  readHours() {
+    return this.hours.read();
+  }
+
+  @Put('hours')
+  saveHours(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: SupportHoursDto,
+    @Ip() ip: string,
+  ) {
+    return this.hours.save(user, dto, ip || null);
   }
 
   @Get('tickets')
@@ -100,6 +122,12 @@ export class PlatformSupportController {
   @HttpCode(204)
   read(@Param('id', ParseUUIDPipe) id: string) {
     return this.support.readByOwner(id);
+  }
+
+  @Post('tickets/:id/typing')
+  @HttpCode(204)
+  typing(@Param('id', ParseUUIDPipe) id: string) {
+    return this.support.ownerTyping(id);
   }
 
   @Patch('tickets/:id')

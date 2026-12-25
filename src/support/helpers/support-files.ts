@@ -90,7 +90,6 @@ const FILE_LABEL: Record<SupportFileKind, string> = {
   document: 'Archivo',
 };
 
-/** Lo que se lee en la bandeja: el texto o, sin él, qué se envió. */
 /** Varios archivos llegan como mensajes seguidos: dentro de este rato son un mismo envío. */
 const SAME_BATCH_MS = 2 * 60_000;
 
@@ -112,6 +111,7 @@ export function nextPreview(
   return previewOf(text, kind);
 }
 
+/** Lo que se lee en la bandeja: el texto o, sin él, qué se envió. */
 export function previewOf(text: string, kind: SupportFileKind | null): string {
   const line = text.replace(/\s+/g, ' ').trim();
   if (!line) return kind ? FILE_LABEL[kind] : '';

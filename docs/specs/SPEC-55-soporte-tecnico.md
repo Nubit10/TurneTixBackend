@@ -40,6 +40,9 @@ obligatorio, desde iOS 16.4).
 
 ### Jornadas
 
+> Desde la SPEC-58 el horario lo fija el dueño en su panel, y los avisos suenan a toda hora salvo que él
+> lo apague. Lo de abajo es el horario de partida.
+
 De lunes a viernes, de 8:00 a. m. a 12:00 m. y de 2:00 p. m. a 6:00 p. m., hora de Colombia, salvo
 festivos (`helpers/support-hours.ts`, un solo lugar).
 
