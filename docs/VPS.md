@@ -7,6 +7,7 @@ Lo que pone este repositorio:
 
 | Archivo | Para qué |
 | --- | --- |
+| `deploy/instalar.sh` | Instala y enciende todo, Backend y Frontend, con un solo comando |
 | `deploy/pm2.config.cjs` | Mantiene encendida la API en PM2 (`turnetix-api`) |
 | `deploy/actualizar.sh` | Trae la versión nueva, copia la base, corre los SQL que se le digan y reinicia |
 | `deploy/superadmin.sh` | Crea o cambia las credenciales del super administrador; se copia a `/root` y se edita allá |
