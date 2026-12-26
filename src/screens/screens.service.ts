@@ -16,19 +16,12 @@ import { handleDBErrors } from '../common/helpers/handle-db-errors';
 import { BusinessMedia } from '../media/entities/business-media.entity';
 import { MediaKind } from '../media/interfaces/media-kind';
 import { Office } from '../offices/entities/office.entity';
-import { effectiveNumber } from '../offices/helpers/office-number';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Room } from '../rooms/entities/room.entity';
-import {
-  checkShow,
-  nameKeyOf,
-  NOTHING_SHOWN,
-  sanitizeName,
-  addsWhatItLacks,
-  showsNothing,
-  uncoveredOffices,
-} from '../screen-filter/helpers/coverage';
+import { floorName, roomNames } from '../rooms/helpers/floor';
+import { sameMembers } from '../rooms/helpers/room';
+import { nameKeyOf, sanitizeName } from '../screen-filter/helpers/coverage';
 import {
   cleanPresentation,
   type Presentation,
@@ -45,7 +38,9 @@ import { SecurityEventsService } from '../security/security-events.service';
 import type {
   CreateScreenDto,
   DisplayDto,
+  FloorDisplayDto,
   PresentationBodyDto,
+  ScreenOrderDto,
   UpdateDeviceDto,
   UpdateScreenDto,
 } from './dto/screen.dto';
@@ -53,8 +48,7 @@ import {
   MAX_DEVICES_PER_SCREEN,
   ScreenDevice,
 } from './entities/screen-device.entity';
-import { ScreenOffice } from './entities/screen-office.entity';
-import { ScreenShow } from './interfaces/screen-show';
+import { ScreenRoom } from './entities/screen-room.entity';
 import {
   SCREEN_NAME_UNIQUE,
   SCREEN_PIN_UNIQUE,
@@ -87,6 +81,17 @@ export const ROOM_NOT_FOUND = 'La sala indicada no existe.';
 const NO_FREE_PIN = 'No se encontró un PIN libre. Vuelve a intentarlo.';
 const NOTHING_TO_CHANGE = 'Indica qué quieres cambiar del televisor.';
 const NOTHING_TO_SHOW = 'Indica el diseño, el contenido o los dos.';
+const CHOOSE_ROOMS =
+  'Elige al menos una sala de espera para que el televisor muestre sus llamados.';
+const EMPTY_FLOOR = 'Este piso no tiene televisores.';
+const SCREENS_MISMATCH =
+  'La lista de televisores no coincide. Recarga la página.';
+const roomOnOtherFloor = (room: Room) =>
+  `La sala "${room.name}" está en el ${floorName(room.floor)}. Un televisor solo muestra salas de su piso.`;
+const roomsForNewFloor = (floor: number) =>
+  `Elige qué salas del ${floorName(floor)} va a mostrar el televisor.`;
+const needsRooms = (names: string[]) =>
+  `Elige primero qué salas de espera muestra: ${names.join(', ')}.`;
 export const MAX_SCREENS = 300;
 const TOO_MANY_SCREENS = `Llegaste al máximo de ${MAX_SCREENS} televisores.`;
 const DRAW_ATTEMPTS = 200;
@@ -94,18 +99,16 @@ export const SCREEN_UNLINKED_CODE = 'screen_unlinked';
 export const DEVICE_NOT_FOUND =
   'Ese dispositivo ya no está vinculado. Vuelve a cargar la lista.';
 export const TOO_MANY_DEVICES = `Este televisor ya tiene ${MAX_DEVICES_PER_SCREEN} dispositivos. Desvincula uno para agregar otro.`;
-const DESK_AS_OFFICE =
-  'Uno de los elegidos es una ventanilla: sale en el televisor al mostrar ventanillas.';
 const NOTHING_TO_CHANGE_DEVICE = 'Indica qué quieres cambiar del dispositivo.';
 const repeatedDeviceName = (name: string) =>
   `Este televisor ya tiene un dispositivo llamado "${sanitizeName(name)}".`;
 const SCREEN_UNLINKED_MESSAGE =
   'Este televisor no está vinculado. Vincúlalo desde el panel con el código que muestra la pantalla.';
 
-const repeatedScreenName = (name: string) =>
-  `Ya hay un televisor llamado "${sanitizeName(name)}" en esta sala.`;
+export const repeatedScreenName = (name: string, floor: number) =>
+  `Ya hay un televisor llamado "${sanitizeName(name)}" en el ${floorName(floor)}.`;
 
-export const SCREEN_RELATIONS = { offices: true, devices: true } as const;
+const SCREEN_RELATIONS = { rooms: true, devices: true } as const;
 
 /** Lo que el guard deja en `req.screen`: el dispositivo y su televisor. */
 export interface ScreenSession {
@@ -133,18 +136,15 @@ export interface PublicDevice {
   ip: string | null;
 }
 
-/** Un televisor como lo ve el panel (SPEC-30 `RoomScreen`). */
+/** Un televisor como lo ve el panel. */
 export interface PublicScreen {
   id: string;
-  roomId: string;
+  floor: number;
   name: string;
   position: number;
   pin: string | null;
-  /** Qué consultorios muestra (SPEC-38) y, con `offices`, cuáles. */
-  show: ScreenShow;
-  officeIds: string[];
-  /** SPEC-41: si muestra las ventanillas de admisión de su sala. */
-  showAdmissions: boolean;
+  /** SPEC-62: las salas de espera de su piso que muestra. */
+  roomIds: string[];
   /** Sus aparatos, del más viejo al más nuevo. */
   devices: PublicDevice[];
   connectedDevices: number;
@@ -156,6 +156,13 @@ export interface PublicScreen {
   createdAt: string;
 }
 
+/** Cómo se llama y dónde está, para el propio televisor (SPEC-62). */
+export const whereItIs = (screen: Screen) => ({
+  name: screen.name,
+  roomName: roomNames((screen.rooms ?? []).flatMap((r) => r.room ?? [])),
+  floor: screen.floor,
+});
+
 const sameHash = (a: string, b: string) => {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
@@ -163,7 +170,7 @@ const sameHash = (a: string, b: string) => {
 };
 
 /**
- * Los TELEVISORES (SPEC-30 y 31): el panel (crear en una sala, qué muestra,
+ * Los TELEVISORES (SPEC-30 y 31): el panel (crear en un piso, qué muestra,
  * PIN, desconectar, borrar, diseño) y la sesión del aparato conectado. El
  * negocio sale siempre del token.
  */
@@ -184,40 +191,28 @@ export class ScreensService {
 
   // --- El panel ---
 
-  /** Los televisores del negocio, por sala y en su orden (para `GET /rooms`). */
-  async publicByRoom(businessId: string): Promise<Map<string, PublicScreen[]>> {
+  /** Los televisores del negocio, por piso y en su orden. */
+  async publicAll(businessId: string): Promise<PublicScreen[]> {
     const screens = await this.screenRepository.find({
       where: { businessId },
       relations: SCREEN_RELATIONS,
-      order: { position: 'ASC', createdAt: 'ASC' },
+      order: { floor: 'ASC', position: 'ASC', createdAt: 'ASC' },
     });
-    const byRoom = new Map<string, PublicScreen[]>();
-    for (const s of screens)
-      byRoom.set(s.roomId, [...(byRoom.get(s.roomId) ?? []), this.toPublic(s)]);
-    return byRoom;
+    return screens.map((s) => this.toPublic(s));
   }
 
-  /** Crea el televisor en la sala, con su PIN (reglas 6–8). */
+  /** Crea el televisor en su piso, con las salas que muestra y su PIN. */
   async create(
     user: AuthenticatedUser,
-    roomId: string,
     dto: CreateScreenDto,
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
+    const { floor } = dto;
     await this.planLimits.assertCanCreate(businessId, 'televisores');
-    await this.roomOf(this.dataSource.manager, businessId, roomId);
     if ((await this.screenRepository.countBy({ businessId })) >= MAX_SCREENS)
       throw new BadRequestException(TOO_MANY_SCREENS);
-    await this.ensureNameFree(roomId, dto.name);
-    const { show, officeIds } = await this.validShow(
-      businessId,
-      dto.show ?? ScreenShow.ROOM,
-      dto.officeIds,
-    );
-    const showAdmissions = dto.showAdmissions ?? true;
-    if (showsNothing(show, showAdmissions))
-      throw new BadRequestException(NOTHING_SHOWN);
+    await this.ensureNameFree(businessId, floor, dto.name);
     const presentation = await this.validPresentation(
       businessId,
       dto.presentation,
@@ -226,34 +221,39 @@ export class ScreensService {
     let id: string;
     try {
       id = await this.dataSource.transaction(async (m) => {
+        const roomIds = await this.validRooms(
+          m,
+          businessId,
+          floor,
+          dto.roomIds,
+        );
         const screen = await m.save(
           m.create(Screen, {
             businessId,
-            roomId,
+            floor,
             name: dto.name,
             nameKey: nameKeyOf(dto.name),
-            position: await this.nextPosition(m, roomId),
+            position: await this.nextPosition(m, businessId, floor),
             pinHash: this.pinHash(businessId, pin),
             pinEncrypted: this.secrets.encrypt(pin),
-            show,
-            showAdmissions,
             presentation: presentation ?? null,
             layout: null,
             media: null,
             createdBy: user.id,
           }),
         );
-        await this.writeOffices(m, screen.id, officeIds);
+        await this.writeRooms(m, screen.id, roomIds);
         return screen.id;
       });
     } catch (error) {
-      this.dbError(error, dto.name);
+      this.dbError(error, dto.name, floor);
     }
     this.changed(businessId, [id]);
     const screen = await this.publicOf(businessId, id);
     await this.record(user, ip, EVENTS.PANTALLA_CREADA, screen.name, {
       pantallaId: id,
-      salaId: roomId,
+      piso: floor,
+      salaIds: screen.roomIds,
     });
     return { screen, pin };
   }
@@ -266,42 +266,20 @@ export class ScreensService {
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
-    const keys = (
-      [
-        'name',
-        'roomId',
-        'show',
-        'officeIds',
-        'showAdmissions',
-        'presentation',
-      ] as const
-    ).filter((k) => dto[k] !== undefined);
+    const keys = (['name', 'floor', 'roomIds', 'presentation'] as const).filter(
+      (k) => dto[k] !== undefined,
+    );
     if (keys.length === 0) throw new BadRequestException(NOTHING_TO_CHANGE);
     const screen = await this.screenOf(businessId, id);
-    const roomId = dto.roomId ?? screen.roomId;
-    const moved = roomId !== screen.roomId;
-    if (moved) await this.roomOf(this.dataSource.manager, businessId, roomId);
+    const floor = dto.floor ?? screen.floor;
+    const moved = floor !== screen.floor;
+    // Las salas que mostraba son del piso que deja (SPEC-62, regla 6).
+    if (moved && !dto.roomIds)
+      throw new BadRequestException(roomsForNewFloor(floor));
     const name = dto.name ?? screen.name;
     if (moved || dto.name !== undefined)
-      await this.ensureNameFree(roomId, name, id);
+      await this.ensureNameFree(businessId, floor, name, id);
 
-    // Elegir consultorios sin mandarlos: se quedan los que tenía.
-    const show = dto.show ?? screen.show;
-    const showAdmissions = dto.showAdmissions ?? screen.showAdmissions;
-    if (showsNothing(show, showAdmissions))
-      throw new BadRequestException(NOTHING_SHOWN);
-    const lacking = addsWhatItLacks(screen, { show, showAdmissions });
-    if (lacking) throw new BadRequestException(lacking);
-    const keepChosen =
-      dto.officeIds === undefined &&
-      show === ScreenShow.OFFICES &&
-      screen.show === ScreenShow.OFFICES;
-    const officeIds =
-      dto.show === undefined && dto.officeIds === undefined
-        ? undefined
-        : keepChosen
-          ? undefined
-          : (await this.validShow(businessId, show, dto.officeIds)).officeIds;
     const presentation =
       dto.presentation === undefined
         ? undefined
@@ -309,23 +287,34 @@ export class ScreensService {
 
     try {
       await this.dataSource.transaction(async (m) => {
+        if (dto.roomIds)
+          await this.writeRooms(
+            m,
+            id,
+            await this.validRooms(
+              m,
+              businessId,
+              floor,
+              dto.roomIds,
+              isAdsOnly(layoutOf(screen.layout)),
+            ),
+          );
         await m.update(
           Screen,
           { id, businessId },
           {
             name,
             nameKey: nameKeyOf(name),
-            roomId,
-            show,
-            showAdmissions,
-            ...(moved ? { position: await this.nextPosition(m, roomId) } : {}),
+            floor,
+            ...(moved
+              ? { position: await this.nextPosition(m, businessId, floor) }
+              : {}),
             ...(presentation !== undefined ? { presentation } : {}),
           },
         );
-        if (officeIds !== undefined) await this.writeOffices(m, id, officeIds);
       });
     } catch (error) {
-      this.dbError(error, name);
+      this.dbError(error, name, floor);
     }
     this.changed(businessId, [id]);
     const updated = await this.publicOf(businessId, id);
@@ -353,7 +342,7 @@ export class ScreensService {
         },
       );
     } catch (error) {
-      this.dbError(error, screen.name);
+      this.dbError(error, screen.name, screen.floor);
     }
     this.changed(businessId, [id]);
     await this.record(user, ip, EVENTS.PANTALLA_PIN_CAMBIADO, screen.name, {
@@ -532,9 +521,39 @@ export class ScreensService {
     this.changed(businessId, [id]);
     await this.record(user, ip, EVENTS.PANTALLA_BORRADA, screen.name, {
       pantallaId: id,
-      salaId: screen.roomId,
+      piso: screen.floor,
     });
     return { ok: true };
+  }
+
+  /** Todos los televisores del piso en el orden nuevo (SPEC-30, regla 11). */
+  async order(user: AuthenticatedUser, dto: ScreenOrderDto, ip: string | null) {
+    const businessId = requireBusiness(user);
+    const { floor, screenIds } = dto;
+    if (!sameMembers(screenIds, await this.idsOfFloor(businessId, floor)))
+      throw new BadRequestException(SCREENS_MISMATCH);
+    await this.dataSource.transaction(async (m) => {
+      for (const [position, id] of screenIds.entries())
+        await m.update(Screen, { id, businessId, floor }, { position });
+    });
+    await this.record(user, ip, EVENTS.PANTALLA_ACTUALIZADA, floorName(floor), {
+      piso: floor,
+      cambio: ['orden de televisores'],
+    });
+    return { screens: await this.publicAll(businessId) };
+  }
+
+  /** SPEC-31, regla 8: el mismo diseño y/o contenido a todo el piso. */
+  async displayFloor(
+    user: AuthenticatedUser,
+    dto: FloorDisplayDto,
+    ip: string | null,
+  ) {
+    const businessId = requireBusiness(user);
+    const ids = await this.idsOfFloor(businessId, dto.floor);
+    if (ids.length === 0) throw new BadRequestException(EMPTY_FLOOR);
+    await this.putDisplay(user, ids, dto, ip, null);
+    return { screens: await this.publicAll(businessId) };
   }
 
   /** SPEC-31: `PUT /screens/:id/display`. */
@@ -551,12 +570,12 @@ export class ScreensService {
   }
 
   /** SPEC-31: el diseño y/o el contenido de uno o varios televisores. */
-  async putDisplay(
+  private async putDisplay(
     user: AuthenticatedUser,
     ids: string[],
     dto: DisplayDto,
     ip: string | null,
-    /** El nombre del televisor, o null si es toda una sala (regla 8). */
+    /** El nombre del televisor, o null si es todo un piso (regla 8). */
     screenName: string | null,
   ) {
     const businessId = requireBusiness(user);
@@ -567,6 +586,8 @@ export class ScreensService {
       layout = dto.layout ? cleanLayout(dto.layout) : null;
       const problem = layout ? layoutProblem(layout) : null;
       if (problem) throw new BadRequestException(problem);
+      if (!isAdsOnly(layout ?? defaultLayout()))
+        await this.ensureTheyShowRooms(ids);
     }
     let media: StoredMedia | null | undefined;
     if (dto.media !== undefined) {
@@ -607,54 +628,12 @@ export class ScreensService {
       {
         pantallaIds: ids,
         cambio,
-        ...(screenName ? {} : { sala: true }),
+        ...(screenName ? {} : { piso: true }),
         ...(layout !== undefined
           ? { soloPublicidad: isAdsOnly(layout ?? defaultLayout()) }
           : {}),
       },
     );
-  }
-
-  /**
-   * SPEC-38: los consultorios activos que ningún televisor con aparato
-   * muestra. Las ventanillas de admisión no cuentan: salen en los de su sala.
-   */
-  async uncovered(user: AuthenticatedUser) {
-    const businessId = requireBusiness(user);
-    const linked = await this.screenRepository
-      .createQueryBuilder('s')
-      .where('s.businessId = :businessId', { businessId })
-      .andWhere(
-        'EXISTS (SELECT 1 FROM screen_devices d WHERE d."screenId" = s.id)',
-      )
-      .getMany();
-    // SPEC-35, regla 5: los de publicidad no muestran ningún consultorio.
-    const screens = linked.filter((s) => !isAdsOnly(layoutOf(s.layout)));
-    if (screens.length === 0) return { applies: false, offices: [] };
-    const m = this.dataSource.manager;
-    const [offices, choices, doctors] = await Promise.all([
-      m.find(Office, {
-        where: { businessId, isActive: true },
-        relations: { service: true },
-        order: { name: 'ASC' },
-      }),
-      this.filter.choices(businessId, screens),
-      this.filter.doctorsToday(businessId),
-    ]);
-    // Los de Admisiones no se le ponen a un televisor: no se avisan.
-    const plain = offices.filter((o) => !o.service?.isAdmissions);
-    const out = uncoveredOffices(plain, choices.screens, choices.officesByRoom);
-    return {
-      applies: true,
-      offices: out.map((o) => ({
-        id: o.id,
-        name: o.name,
-        number: effectiveNumber(o),
-        serviceName: o.service?.name ?? null,
-        roomId: o.roomId,
-        doctorToday: doctors.get(o.id) ?? null,
-      })),
-    };
   }
 
   async publicOf(businessId: string, id: string): Promise<PublicScreen> {
@@ -682,7 +661,7 @@ export class ScreensService {
   screenOfPin(businessId: string, hash: string) {
     return this.screenRepository.findOne({
       where: { businessId, pinHash: hash },
-      relations: { room: true },
+      relations: { rooms: { room: true } },
     });
   }
 
@@ -765,16 +744,14 @@ export class ScreensService {
   async displayFor(screenId: string, session?: ScreenSession) {
     const screen = await this.screenRepository.findOneOrFail({
       where: { id: screenId },
-      relations: { room: true },
+      relations: { rooms: { room: true } },
     });
     const media = mediaOf(screen.media);
     const layout = layoutOf(screen.layout);
     const gallery = await this.gallery(screen.businessId);
     return {
       id: screen.id,
-      name: screen.name,
-      roomName: screen.room?.name ?? '',
-      floor: screen.room?.floor ?? null,
+      ...whereItIs(screen),
       ...(session
         ? {
             device: {
@@ -817,10 +794,12 @@ export class ScreensService {
     };
   }
 
-  async roomOf(m: EntityManager, businessId: string, roomId: string) {
-    const room = await m.findOne(Room, { where: { id: roomId, businessId } });
-    if (!room) throw new NotFoundException(ROOM_NOT_FOUND);
-    return room;
+  private async idsOfFloor(businessId: string, floor: number) {
+    const rows = await this.screenRepository.find({
+      where: { businessId, floor },
+      select: { id: true },
+    });
+    return rows.map((s) => s.id);
   }
 
   private async screenOf(businessId: string, id: string) {
@@ -829,26 +808,30 @@ export class ScreensService {
     return screen;
   }
 
-  private async nextPosition(m: EntityManager, roomId: string) {
+  /** El último de su piso. */
+  async nextPosition(m: EntityManager, businessId: string, floor: number) {
     const row = await m
       .createQueryBuilder(Screen, 's')
       .select('COALESCE(MAX(s.position), -1)', 'max')
-      .where('s.roomId = :roomId', { roomId })
+      .where('s.businessId = :businessId', { businessId })
+      .andWhere('s.floor = :floor', { floor })
       .getRawOne<{ max: number }>();
     return Number(row?.max ?? -1) + 1;
   }
 
   private async ensureNameFree(
-    roomId: string,
+    businessId: string,
+    floor: number,
     name: string,
     exceptId?: string,
   ) {
     const taken = await this.screenRepository.existsBy({
-      roomId,
+      businessId,
+      floor,
       nameKey: nameKeyOf(name),
       ...(exceptId ? { id: Not(exceptId) } : {}),
     });
-    if (taken) throw new BadRequestException(repeatedScreenName(name));
+    if (taken) throw new BadRequestException(repeatedScreenName(name, floor));
   }
 
   /** Un PIN que no repite el de otro televisor del negocio (regla 7). */
@@ -884,38 +867,55 @@ export class ScreensService {
     return wanted;
   }
 
-  /** SPEC-38: qué muestra; con `offices`, consultorios del negocio. */
-  private async validShow(
+  /**
+   * SPEC-62, regla 2: salas del negocio y de ese piso, sin repetir; ninguna,
+   * solo en uno de publicidad. Quedan bloqueadas: mientras se guarda, otra
+   * persona no las cambia de piso ni las borra.
+   */
+  private async validRooms(
+    m: EntityManager,
     businessId: string,
-    show: ScreenShow,
-    officeIds: string[] | undefined,
+    floor: number,
+    roomIds: string[],
+    adsOnly = false,
   ) {
-    const known =
-      show === ScreenShow.OFFICES && officeIds?.length
-        ? await this.dataSource.manager.find(Office, {
-            where: { businessId, id: In(officeIds) },
-            relations: { service: true },
-          })
-        : [];
-    // SPEC-46: las ventanillas salen con "Admisiones", no como consultorio.
-    if (known.some((o) => o.service?.isAdmissions))
-      throw new BadRequestException(DESK_AS_OFFICE);
-    const check = checkShow(show, officeIds, new Set(known.map((o) => o.id)));
-    if ('problem' in check) throw new BadRequestException(check.problem);
-    return check;
+    const ids = [...new Set(roomIds)];
+    if (ids.length === 0) {
+      if (adsOnly) return ids;
+      throw new BadRequestException(CHOOSE_ROOMS);
+    }
+    const rooms = await m.find(Room, {
+      where: { businessId, id: In(ids) },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (rooms.length !== ids.length)
+      throw new NotFoundException(ROOM_NOT_FOUND);
+    const away = rooms.find((r) => r.floor !== floor);
+    if (away) throw new BadRequestException(roomOnOtherFloor(away));
+    return ids;
   }
 
-  /** Reemplaza los consultorios elegidos: dentro de la transacción de quien llama. */
-  private async writeOffices(
+  /** Uno que era de publicidad y vuelve a mostrar turnos necesita sus salas. */
+  private async ensureTheyShowRooms(ids: string[]) {
+    const screens = await this.screenRepository.find({
+      where: { id: In(ids) },
+      relations: { rooms: true },
+    });
+    const none = screens.filter((s) => !s.rooms?.length).map((s) => s.name);
+    if (none.length) throw new BadRequestException(needsRooms(none));
+  }
+
+  /** Reemplaza la lista: dentro de la transacción de quien llama. */
+  private async writeRooms(
     m: EntityManager,
     screenId: string,
-    officeIds: string[],
+    roomIds: string[],
   ) {
-    await m.delete(ScreenOffice, { screenId });
-    if (officeIds.length)
+    await m.delete(ScreenRoom, { screenId });
+    if (roomIds.length)
       await m.insert(
-        ScreenOffice,
-        officeIds.map((officeId) => ({ screenId, officeId })),
+        ScreenRoom,
+        roomIds.map((roomId) => ({ screenId, roomId })),
       );
   }
 
@@ -936,18 +936,13 @@ export class ScreensService {
       }));
     return {
       id: screen.id,
-      roomId: screen.roomId,
+      floor: screen.floor,
       name: screen.name,
       position: screen.position,
       pin: screen.pinEncrypted
         ? this.secrets.decrypt(screen.pinEncrypted)
         : null,
-      show: screen.show,
-      officeIds:
-        screen.show === ScreenShow.OFFICES
-          ? (screen.offices ?? []).map((o) => o.officeId)
-          : [],
-      showAdmissions: screen.showAdmissions,
+      roomIds: (screen.rooms ?? []).map((r) => r.roomId),
       devices,
       connectedDevices: devices.filter((d) => d.connected).length,
       presentation: storedPresentation(screen.presentation),
@@ -958,10 +953,10 @@ export class ScreensService {
     };
   }
 
-  private dbError(error: unknown, name: string): never {
+  private dbError(error: unknown, name: string, floor: number): never {
     const db = error as { code?: string; constraint?: string };
     if (db?.code === '23505' && db.constraint === SCREEN_NAME_UNIQUE)
-      throw new BadRequestException(repeatedScreenName(name));
+      throw new BadRequestException(repeatedScreenName(name, floor));
     if (db?.code === '23505' && db.constraint === SCREEN_PIN_UNIQUE)
       throw new BadRequestException(NO_FREE_PIN);
     if (error instanceof BadRequestException) throw error;

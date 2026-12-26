@@ -5,21 +5,20 @@ import {
   Index,
   JoinColumn,
   ManyToOne,
-  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Business } from '../../businesses/entities/business.entity';
-import { Screen } from '../../screens/entities/screen.entity';
 
-export const ROOM_NAME_UNIQUE = 'rooms_business_name_unique';
+export const ROOM_NAME_UNIQUE = 'rooms_floor_name_unique';
 
 /**
- * Una SALA del negocio (SPEC-30): "Sala de espera Odontología", en el piso 1.
- * Dentro van sus televisores. Reemplaza a los grupos de TV de SPEC-21.
+ * Una SALA DE ESPERA del negocio (SPEC-30): "Odontología", en el piso 1. De
+ * ella son los consultorios y las ventanillas que llaman a quien espera ahí, y
+ * los televisores de su piso la muestran (SPEC-62).
  */
 @Entity('rooms')
-@Index(ROOM_NAME_UNIQUE, ['businessId', 'nameKey'], { unique: true })
+@Index(ROOM_NAME_UNIQUE, ['businessId', 'floor', 'nameKey'], { unique: true })
 export class Room {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -38,9 +37,8 @@ export class Room {
   @Column('text')
   nameKey: string;
 
-  /** Texto libre ("Piso 1"), D1. Null = sin piso. */
-  @Column('text', { nullable: true })
-  floor: string | null;
+  @Column('int')
+  floor: number;
 
   /** Orden en el panel. */
   @Column('int', { default: 0 })
@@ -54,7 +52,4 @@ export class Room {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
-
-  @OneToMany(() => Screen, (s) => s.room)
-  screens?: Screen[];
 }

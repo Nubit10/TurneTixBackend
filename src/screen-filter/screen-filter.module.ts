@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { AppointmentsModule } from '../appointments/appointments.module';
 import { ScreenFilterService } from './screen-filter.service';
 
 /**
@@ -8,7 +7,6 @@ import { ScreenFilterService } from './screen-filter.service';
  */
 @Module({
   providers: [ScreenFilterService],
-  imports: [AppointmentsModule],
   exports: [ScreenFilterService],
 })
 export class ScreenFilterModule {}

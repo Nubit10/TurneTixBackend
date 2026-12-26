@@ -61,7 +61,7 @@ export interface Destination {
     name: string;
     number: number | null;
     roomName: string | null;
-    floor: string | null;
+    floor: number | null;
   };
   available: boolean;
   reason: string | null;

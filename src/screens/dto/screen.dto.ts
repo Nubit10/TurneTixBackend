@@ -1,10 +1,10 @@
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
-  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -12,18 +12,17 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import type {
   OfficeShow,
   ServiceShow,
 } from '../../board/helpers/board-columns';
-import {
-  MAX_SCREEN_OFFICES,
-  NAME_MAX,
-  sanitizeName,
-} from '../../screen-filter/helpers/coverage';
-import { SCREEN_SHOWS, ScreenShow } from '../interfaces/screen-show';
+import { FLOOR_MAX, IsFloor } from '../../rooms/helpers/floor';
+import { NAME_MAX, sanitizeName } from '../../screen-filter/helpers/coverage';
+
+const MAX_ROOMS_SHOWN = 100;
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -57,37 +56,32 @@ class ScreenNameDto {
   name: string;
 }
 
-/** POST /rooms/:id/screens (SPEC-30). */
+/** Puede faltar, pero no venir en null. */
+const sent = (_: object, value: unknown) => value !== undefined;
+
+/** Qué salas de espera muestra. */
+const AreRooms = () =>
+  applyDecorators(
+    IsArray({ message: 'Las salas del televisor deben ser una lista.' }),
+    ArrayMaxSize(MAX_ROOMS_SHOWN, { message: 'Demasiadas salas.' }),
+    IsUUID('all', {
+      each: true,
+      message: 'Una de las salas elegidas no es válida.',
+    }),
+  );
+
+/** POST /screens (SPEC-62). */
 export class CreateScreenDto extends ScreenNameDto {
-  @ApiPropertyOptional({
-    enum: SCREEN_SHOWS,
-    description:
-      'Consultorios: room = los de su sala (de fábrica), offices = los elegidos, all = todos, none = ninguno',
-  })
-  @IsOptional()
-  @IsIn(SCREEN_SHOWS, { message: 'Elige qué muestra el televisor.' })
-  show?: ScreenShow;
+  @ApiProperty({ example: 1, minimum: 1, maximum: FLOOR_MAX })
+  @IsFloor()
+  floor: number;
 
-  @ApiPropertyOptional({
-    description:
-      'SPEC-41: si muestra las ventanillas de admisión de su sala (de fábrica, sí)',
-  })
-  @IsOptional()
-  @IsBoolean({ message: '"Mostrar ventanillas" debe ser sí o no.' })
-  showAdmissions?: boolean;
-
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: [String],
-    description: 'Solo con show = offices',
+    description: 'Las salas de espera de ese piso que muestra',
   })
-  @IsOptional()
-  @IsArray({ message: 'Los consultorios deben ser una lista.' })
-  @ArrayMaxSize(MAX_SCREEN_OFFICES, { message: 'Demasiados consultorios.' })
-  @IsUUID('all', {
-    each: true,
-    message: 'Uno de los consultorios elegidos no es válido.',
-  })
-  officeIds?: string[];
+  @AreRooms()
+  roomIds: string[];
 
   @ApiPropertyOptional({ type: PresentationBodyDto, nullable: true })
   @IsOptional()
@@ -109,40 +103,23 @@ export class UpdateScreenDto {
   })
   name?: string;
 
-  @ApiPropertyOptional({ format: 'uuid', description: 'Moverlo a otra sala' })
-  @IsOptional()
-  @IsUUID('all', { message: 'La sala indicada no es válida.' })
-  roomId?: string;
-
   @ApiPropertyOptional({
-    enum: SCREEN_SHOWS,
-    description:
-      'Consultorios: room = los de su sala (de fábrica), offices = los elegidos, all = todos, none = ninguno',
+    minimum: 1,
+    maximum: FLOOR_MAX,
+    description: 'Moverlo a otro piso; pide también `roomIds`',
   })
-  @IsOptional()
-  @IsIn(SCREEN_SHOWS, { message: 'Elige qué muestra el televisor.' })
-  show?: ScreenShow;
-
-  @ApiPropertyOptional({
-    description:
-      'SPEC-41: si muestra las ventanillas de admisión de su sala (de fábrica, sí)',
-  })
-  @IsOptional()
-  @IsBoolean({ message: '"Mostrar ventanillas" debe ser sí o no.' })
-  showAdmissions?: boolean;
+  @ValidateIf(sent)
+  @IsFloor()
+  floor?: number;
 
   @ApiPropertyOptional({
     type: [String],
-    description: 'Solo con show = offices',
+    description:
+      'Las salas de espera de su piso que muestra; reemplaza la lista completa',
   })
-  @IsOptional()
-  @IsArray({ message: 'Los consultorios deben ser una lista.' })
-  @ArrayMaxSize(MAX_SCREEN_OFFICES, { message: 'Demasiados consultorios.' })
-  @IsUUID('all', {
-    each: true,
-    message: 'Uno de los consultorios elegidos no es válido.',
-  })
-  officeIds?: string[];
+  @ValidateIf(sent)
+  @AreRooms()
+  roomIds?: string[];
 
   @ApiPropertyOptional({
     type: PresentationBodyDto,
@@ -245,7 +222,7 @@ export class MediaDto {
   videoMuted: boolean;
 }
 
-/** PUT /screens/:id/display y /rooms/:id/display (SPEC-31). null = de fábrica. */
+/** PUT /screens/:id/display (SPEC-31). null = de fábrica. */
 export class DisplayDto {
   @ApiPropertyOptional({ type: LayoutDto, nullable: true })
   @IsOptional()
@@ -260,6 +237,29 @@ export class DisplayDto {
   @ValidateNested()
   @Type(() => MediaDto)
   media?: MediaDto | null;
+}
+
+/** PUT /screens/display: a todos los televisores de un piso (SPEC-62). */
+export class FloorDisplayDto extends DisplayDto {
+  @ApiProperty({ example: 1, minimum: 1, maximum: FLOOR_MAX })
+  @IsFloor()
+  floor: number;
+}
+
+/** PUT /screens/order: los televisores de un piso, en su orden nuevo. */
+export class ScreenOrderDto {
+  @ApiProperty({ example: 1, minimum: 1, maximum: FLOOR_MAX })
+  @IsFloor()
+  floor: number;
+
+  @ApiProperty({ type: [String], description: 'Todos los del piso, en orden' })
+  @IsArray({ message: 'Indica la lista de televisores.' })
+  @ArrayMaxSize(300, { message: 'Demasiados televisores.' })
+  @IsUUID('all', {
+    each: true,
+    message: 'Uno de los televisores no es válido.',
+  })
+  screenIds: string[];
 }
 
 /** Lo que escribe el televisor: un PIN mal formado es un PIN equivocado (401). */
@@ -318,8 +318,8 @@ export class UpdateDeviceDto {
   voice?: boolean;
 }
 
-/** SPEC-37: crear el televisor en la sala y vincularlo con su código. */
-export class PairRoomScreenDto extends CreateScreenDto {
+/** POST /screens/pair: crear el televisor y vincularlo con su código. */
+export class PairNewScreenDto extends CreateScreenDto {
   @ApiProperty({ example: '482193' })
   @IsString({ message: 'Escribe el código que muestra el televisor.' })
   @MaxLength(20, { message: 'El código debe tener 6 dígitos.' })

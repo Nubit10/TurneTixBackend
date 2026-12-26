@@ -13,6 +13,7 @@ import {
 } from '../../settings/helpers/voice';
 import {
   deskName,
+  deskPositions,
   namePartProblem,
   nextDeskNumber,
   personKey,
@@ -71,7 +72,67 @@ describe('ventanillas', () => {
   });
 });
 
+describe('la fila de cada ventanilla (SPEC-63)', () => {
+  const waits = (id: string, deskId: string | null, roomId = 'sala') => ({
+    id,
+    deskId,
+    roomId,
+  });
+
+  it('cuenta solo a quienes llamaría esa misma ventanilla', () => {
+    const positions = deskPositions([
+      waits('ana', 'resultados'),
+      waits('luis', 'citas'),
+      waits('eva', 'resultados'),
+      waits('sin-ventanilla', null),
+      waits('raul', 'citas'),
+      waits('otra-sala', null, 'sala-2'),
+    ]);
+    expect(Object.fromEntries(positions)).toEqual({
+      ana: 1,
+      luis: 1,
+      eva: 2,
+      'sin-ventanilla': 1,
+      // Luis y quien no tiene ventanilla van antes; Ana y Eva, no.
+      raul: 3,
+      'otra-sala': 1,
+    });
+  });
+});
+
 describe('voz de la ventanilla (regla 18)', () => {
+  const said = (phrase: string, hasFunctions: boolean) =>
+    callText(
+      deskVoice({
+        ...defaultVoice(),
+        officePhraseByService: { adm: phrase },
+      }),
+      {
+        seat: 'd2',
+        officeId: 'd2',
+        officeName: 'Ventanilla 2',
+        officeNumber: 2,
+        serviceId: 'adm',
+        serviceName: 'Admisiones',
+        placeByName: true,
+        hasFunctions,
+        professionalName: null,
+        ticketId: 't1',
+        timesCalled: 1,
+        calledAt: null,
+        patientName: 'Juan Pérez',
+      },
+    );
+
+  it('con funciones, la frase de fábrica no dice "admisiones" (SPEC-63)', () => {
+    const factory = 'admisiones, ventanilla {number}';
+    expect(said(factory, false)).toBe('Juan Pérez, admisiones, ventanilla 2.');
+    expect(said(factory, true)).toBe('Juan Pérez, Ventanilla 2.');
+    expect(said('pase a la taquilla {number}', true)).toBe(
+      'Juan Pérez, pase a la taquilla 2.',
+    );
+  });
+
   it('dice siempre el nombre y la ventanilla, aunque las piezas no lo pidan', () => {
     const voice = {
       ...defaultVoice(),
@@ -140,6 +201,19 @@ describe('cartelera con ventanillas (reglas 16–17)', () => {
     ]);
   });
 
+  it('una ventanilla con funciones dice lo que hace, no "Admisiones" (SPEC-63)', () => {
+    const names = (functions: string[]) =>
+      buildPhoto(photo({ deskFunctions: new Map([['d1', functions]]) })).map(
+        (s) => s.serviceName,
+      );
+    expect(names([])).toEqual(['Admisiones', 'Admisiones']);
+    expect(names(['Reclamar resultados'])).toEqual([
+      'Reclamar resultados',
+      'Admisiones',
+    ]);
+    expect(names(['Admisionar', 'Agendar citas'])).toEqual(['', 'Admisiones']);
+  });
+
   it('la casilla llamada lleva el nombre aunque la columna esté apagada', () => {
     const [slot] = buildPhoto(
       photo({
@@ -165,17 +239,17 @@ describe('cartelera con ventanillas (reglas 16–17)', () => {
 describe('filtro por televisor (regla 16)', () => {
   const filter: ScreenFilter = {
     ...NO_FILTER,
-    screenRoom: new Map([
-      ['tv-a', 'sala-a'],
-      ['tv-b', 'sala-b'],
-      ['tv-x', null],
+    offices: new Map([
+      ['tv-a', new Set(['d1', 'o9'])],
+      ['tv-b', new Set(['d2', 'o9'])],
+      ['tv-x', new Set(['o9'])],
     ]),
   };
   const slots = buildPhoto(photo());
   const other = { ...slots[0], officeId: 'o9', seat: 'o9', roomId: undefined };
   const all = [...slots, other];
 
-  it('cada TV ve solo las ventanillas de su sala; lo demás, como siempre', () => {
+  it('cada TV ve solo las ventanillas y los consultorios de su lista', () => {
     const ids = (screen: string) =>
       slotsForScreen(all, screen, filter).map((s) => s.officeId);
     expect(ids('tv-a')).toEqual(['d1', 'o9']);
@@ -183,7 +257,7 @@ describe('filtro por televisor (regla 16)', () => {
     expect(ids('tv-x')).toEqual(['o9']);
   });
 
-  it('el llamado de una ventanilla solo llega a los TV de su sala', () => {
+  it('el llamado de una ventanilla solo llega a los TV que la muestran', () => {
     const event = {
       type: 'ticket.called' as const,
       repeated: false,

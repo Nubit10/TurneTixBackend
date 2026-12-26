@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsOptional,
@@ -16,7 +18,9 @@ import {
   DESK_NUMBER_MAX,
   NOT_A_CLERK,
 } from '../helpers/admission-rules';
+import { MAX_FUNCTIONS } from '../helpers/desk-functions';
 
+const FUNCTIONS_MESSAGE = 'Elige las funciones de la lista.';
 const NUMBER_MESSAGE = `El número de la ventanilla va de 1 a ${DESK_NUMBER_MAX}.`;
 
 /** `POST /admissions/tickets` (SPEC-36, regla 7–10). La forma del nombre, en el servicio. */
@@ -39,6 +43,15 @@ export class RegisterAdmissionDto {
   roomId?: string;
 
   @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'SPEC-63: la ventanilla a la que va. Obligatoria si la sala tiene varias activas; con ella no hace falta `roomId`',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'Elige a qué ventanilla va.' })
+  deskId?: string;
+
+  @ApiPropertyOptional({
     description: 'true = registrarla aunque ya esté esperando en esa sala',
   })
   @IsOptional()
@@ -46,7 +59,7 @@ export class RegisterAdmissionDto {
   confirmDuplicate?: boolean;
 }
 
-/** `PATCH /admissions/tickets/:id`: nombre y/o sala, mientras espera. */
+/** `PATCH /admissions/tickets/:id`: nombre, ventanilla y/o sala, mientras espera. */
 export class EditAdmissionDto {
   @ApiPropertyOptional({ example: 'Juan' })
   @IsOptional()
@@ -62,6 +75,14 @@ export class EditAdmissionDto {
   @IsOptional()
   @IsUUID('all', { message: 'Elige a qué sala va.' })
   roomId?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'SPEC-63: pasarla a otra ventanilla',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'Elige a qué ventanilla va.' })
+  deskId?: string;
 }
 
 /** `GET /admissions/desk`. */
@@ -122,6 +143,17 @@ export class CreateDeskDto {
   @IsOptional()
   @IsUUID('all', { message: NOT_A_CLERK })
   userId?: string | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description: 'SPEC-63: lo que hace; reemplaza lo que tenía, [] = nada',
+  })
+  @IsOptional()
+  @IsArray({ message: FUNCTIONS_MESSAGE })
+  @ArrayMaxSize(MAX_FUNCTIONS, { message: FUNCTIONS_MESSAGE })
+  @IsUUID('all', { each: true, message: FUNCTIONS_MESSAGE })
+  functionIds?: string[];
 }
 
 /** `PATCH /desks/:id`. */
@@ -160,4 +192,15 @@ export class UpdateDeskDto {
   @IsOptional()
   @IsUUID('all', { message: NOT_A_CLERK })
   userId?: string | null;
+
+  @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description: 'SPEC-63: lo que hace; reemplaza lo que tenía, [] = nada',
+  })
+  @IsOptional()
+  @IsArray({ message: FUNCTIONS_MESSAGE })
+  @ArrayMaxSize(MAX_FUNCTIONS, { message: FUNCTIONS_MESSAGE })
+  @IsUUID('all', { each: true, message: FUNCTIONS_MESSAGE })
+  functionIds?: string[];
 }

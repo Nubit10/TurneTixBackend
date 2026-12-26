@@ -39,7 +39,7 @@ import {
   SlidingLimit,
 } from './helpers/screen-pairing';
 import { createScreenToken, hashSecret } from './helpers/screen-pin';
-import { SCREEN_NOT_FOUND, ScreensService } from './screens.service';
+import { SCREEN_NOT_FOUND, ScreensService, whereItIs } from './screens.service';
 
 const WINDOW_MS = 15 * 60 * 1000;
 /** Códigos que puede pedir un televisor (o una IP sin `X-Device-Id`). */
@@ -180,7 +180,7 @@ export class ScreenPairingService {
         throw new NotFoundException(PAIRING_NOT_FOUND);
       const screen = await this.screenRepository.findOne({
         where: { id: pairing.screenId },
-        relations: { room: true },
+        relations: { rooms: { room: true } },
       });
       if (!screen) throw new NotFoundException(PAIRING_NOT_FOUND);
       const device = pairing.screenDeviceId
@@ -193,9 +193,7 @@ export class ScreenPairingService {
         token,
         screen: {
           id: screen.id,
-          name: screen.name,
-          roomName: screen.room?.name ?? '',
-          floor: screen.room?.floor ?? null,
+          ...whereItIs(screen),
         },
         device: device ? { id: device.id, name: device.name } : null,
       };
@@ -212,10 +210,9 @@ export class ScreenPairingService {
 
   // --- El panel (sección `screens`) ---
 
-  /** Crea el televisor en la sala y le vincula el aparato del código. */
-  async pairToRoom(
+  /** Crea el televisor en su piso y le vincula el aparato del código. */
+  async pairNew(
     user: AuthenticatedUser,
-    roomId: string,
     dto: CreateScreenDto & { code: string; deviceName?: string },
     ip: string | null,
     response: Response,
@@ -227,13 +224,11 @@ export class ScreenPairingService {
     try {
       const create: CreateScreenDto = {
         name: dto.name,
-        show: dto.show,
-        officeIds: dto.officeIds,
-        showAdmissions: dto.showAdmissions,
+        floor: dto.floor,
+        roomIds: dto.roomIds,
         presentation: dto.presentation,
       };
-      screenId = (await this.screens.create(user, roomId, create, ip)).screen
-        .id;
+      screenId = (await this.screens.create(user, create, ip)).screen.id;
     } catch (error) {
       // No se pudo crear (nombre repetido, sala…): el código sigue sirviendo.
       await this.release(pairing);

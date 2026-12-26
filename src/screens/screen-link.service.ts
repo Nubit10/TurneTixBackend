@@ -21,14 +21,14 @@ import {
   isValidScreenPin,
   publishedAppVersion,
 } from './helpers/screen-pin';
-import { ScreensService } from './screens.service';
+import { ScreensService, whereItIs } from './screens.service';
 
 export const LINK_GONE =
   'Los televisores ahora se vinculan con el código que muestra la pantalla, desde el panel.';
 
 const LINKS_AT_ONCE = 3;
 const WRONG_PIN =
-  'PIN incorrecto. Revisa el número con el administrador (menú Televisores).';
+  'PIN incorrecto. Revisa el número con el administrador (menú Salas y televisores).';
 
 /**
  * Conectar el aparato a un televisor con el código del negocio y el PIN de
@@ -136,9 +136,7 @@ export class ScreenLinkService {
       token,
       screenId: screen.id,
       device: { id: added.id, name: added.name },
-      name: screen.name,
-      roomName: screen.room?.name ?? '',
-      floor: screen.room?.floor ?? null,
+      ...whereItIs(screen),
     };
   }
 

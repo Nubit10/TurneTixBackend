@@ -10,24 +10,22 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Business } from '../../businesses/entities/business.entity';
-import { Room } from '../../rooms/entities/room.entity';
 import type { Presentation } from '../../screen-filter/helpers/presentation';
 import type { ScreenLayout, StoredMedia } from '../helpers/screen-display';
-import { ScreenShow } from '../interfaces/screen-show';
 import { ScreenDevice } from './screen-device.entity';
-import { ScreenOffice } from './screen-office.entity';
+import { ScreenRoom } from './screen-room.entity';
 
-export const SCREEN_NAME_UNIQUE = 'screens_room_name_unique';
+export const SCREEN_NAME_UNIQUE = 'screens_floor_name_unique';
 export const SCREEN_PIN_UNIQUE = 'screens_business_pin_unique';
 
 /**
- * Un TELEVISOR (SPEC-30): nace en el panel, dentro de una sala. Es la
- * configuración (qué muestra, diseño); los aparatos que la muestran son sus
+ * Un TELEVISOR (SPEC-30): está en un piso y muestra salas de espera de ese
+ * piso (SPEC-62). Es la configuración (qué muestra, diseño); los aparatos que la muestran son sus
  * `ScreenDevice` (SPEC-38), hasta 3.
  */
 @Entity('screens')
 @Index(['businessId'])
-@Index(SCREEN_NAME_UNIQUE, ['roomId', 'nameKey'], { unique: true })
+@Index(SCREEN_NAME_UNIQUE, ['businessId', 'floor', 'nameKey'], { unique: true })
 @Index(SCREEN_PIN_UNIQUE, ['businessId', 'pinHash'], {
   unique: true,
   where: '"pinHash" IS NOT NULL',
@@ -44,16 +42,8 @@ export class Screen {
   @JoinColumn({ name: 'businessId' })
   business?: Business;
 
-  @Index()
-  @Column('uuid')
-  roomId: string;
-
-  @ManyToOne(() => Room, (r) => r.screens, {
-    onDelete: 'RESTRICT',
-    nullable: false,
-  })
-  @JoinColumn({ name: 'roomId' })
-  room?: Room;
+  @Column('int')
+  floor: number;
 
   @Column('text')
   name: string;
@@ -61,7 +51,7 @@ export class Screen {
   @Column('text')
   nameKey: string;
 
-  /** Orden dentro de la sala. */
+  /** Orden dentro del piso. */
   @Column('int', { default: 0 })
   position: number;
 
@@ -72,14 +62,6 @@ export class Screen {
   /** Cifrado (SPEC-03): el administrador lo ve para dictarlo. */
   @Column('text', { nullable: true })
   pinEncrypted: string | null;
-
-  /** Qué consultorios muestra (SPEC-38). */
-  @Column({ type: 'enum', enum: ScreenShow, default: ScreenShow.ROOM })
-  show: ScreenShow;
-
-  /** SPEC-41: si muestra las ventanillas de admisión de su sala. */
-  @Column('bool', { default: true })
-  showAdmissions: boolean;
 
   /** Su columna Servicio (SPEC-21, regla 14); null = la general. */
   @Column('jsonb', { nullable: true })
@@ -102,8 +84,9 @@ export class Screen {
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 
-  @OneToMany(() => ScreenOffice, (o) => o.screen)
-  offices?: ScreenOffice[];
+  /** Las salas de espera que muestra, con todo lo que haya en ellas (SPEC-62). */
+  @OneToMany(() => ScreenRoom, (r) => r.screen)
+  rooms?: ScreenRoom[];
 
   @OneToMany(() => ScreenDevice, (d) => d.screen)
   devices?: ScreenDevice[];

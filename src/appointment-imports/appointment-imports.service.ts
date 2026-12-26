@@ -127,6 +127,7 @@ export interface ImportSummary {
   notMoved: string[];
   /** SPEC-49: médicos sin consultorio, que no podrán llamar. */
   toConfigure: { id: string; name: string }[];
+  withoutRoom: string[];
   shiftsAdjusted: { professional: string; before: Shift; after: Shift }[];
   result: ImportResult;
 }
@@ -484,6 +485,7 @@ export class AppointmentImportsService {
       fixedOfficeKept: catalog.fixedOfficeKept,
       notMoved: catalog.notMoved,
       toConfigure: catalog.toConfigure,
+      withoutRoom: catalog.withoutRoom,
       shiftsAdjusted: shifts.adjustments.map((a) => ({
         professional: a.name,
         before: a.before,

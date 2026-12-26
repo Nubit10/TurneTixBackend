@@ -2,18 +2,7 @@ import type {
   RealtimeEvent,
   Slot,
 } from '../../realtime/interfaces/realtime-event';
-import { ScreenShow } from '../../screens/interfaces/screen-show';
-import {
-  checkShow,
-  nameKeyOf,
-  NO_OFFICES,
-  officesByScreen,
-  OFFICES_ONLY_WHEN_CHOSEN,
-  addsWhatItLacks,
-  showsNothing,
-  uncoveredOffices,
-  UNKNOWN_OFFICE,
-} from './coverage';
+import { nameKeyOf, officesByScreen } from './coverage';
 import {
   eventForScreen,
   NO_FILTER,
@@ -26,108 +15,44 @@ import {
   storedPresentation,
 } from './presentation';
 
-describe('qué muestra (SPEC-38)', () => {
-  const known = new Set(['O1', 'O2']);
-
-  it('consultorios solo con "Elegir", al menos uno y del negocio', () => {
-    expect(checkShow(ScreenShow.ROOM, undefined, known)).toEqual({
-      show: ScreenShow.ROOM,
-      officeIds: [],
-    });
-    expect(checkShow(ScreenShow.ALL, ['O1'], known)).toEqual({
-      problem: OFFICES_ONLY_WHEN_CHOSEN,
-    });
-    expect(checkShow(ScreenShow.OFFICES, [], known)).toEqual({
-      problem: NO_OFFICES,
-    });
-    expect(checkShow(ScreenShow.OFFICES, ['O1', 'O9'], known)).toEqual({
-      problem: UNKNOWN_OFFICE,
-    });
-    expect(checkShow(ScreenShow.OFFICES, ['O1', 'O1', 'O2'], known)).toEqual({
-      show: ScreenShow.OFFICES,
-      officeIds: ['O1', 'O2'],
-    });
-  });
+describe('qué muestra (SPEC-62)', () => {
+  const offices = [
+    { id: 'O1', roomId: 'S1' },
+    { id: 'V1', roomId: 'S1' },
+    { id: 'O2', roomId: 'S2' },
+    { id: 'O3', roomId: null },
+  ];
+  const shown = [
+    { screenId: 'A', roomId: 'S1' },
+    { screenId: 'B', roomId: 'S1' },
+    { screenId: 'B', roomId: 'S2' },
+  ];
 
   it('el nombre se compara sin mayúsculas ni espacios de más', () => {
     expect(nameKeyOf('  TV   Entrada ')).toBe('tv entrada');
   });
 
-  it('SPEC-41: consultorios, admisiones o las dos; nunca ninguna', () => {
-    // SPEC-44: lo que no tiene no se le agrega; quitar y cambiar sí se puede.
-    const tv = (show: ScreenShow, showAdmissions: boolean) => ({
-      show,
-      showAdmissions,
-    });
-    const { NONE, ROOM, OFFICES, ALL } = ScreenShow;
-    expect(addsWhatItLacks(tv(NONE, true), tv(ROOM, true))).toMatch(
-      /solo de ventanillas/,
-    );
-    expect(addsWhatItLacks(tv(ROOM, false), tv(ROOM, true))).toMatch(
-      /solo de consultorios/,
-    );
-    expect(addsWhatItLacks(tv(ROOM, true), tv(NONE, true))).toBeNull();
-    expect(addsWhatItLacks(tv(ROOM, true), tv(ALL, false))).toBeNull();
-    expect(addsWhatItLacks(tv(OFFICES, false), tv(ROOM, false))).toBeNull();
-    expect(showsNothing(ScreenShow.NONE, false)).toBe(true);
-    expect(showsNothing(ScreenShow.NONE, true)).toBe(false);
-    expect(showsNothing(ScreenShow.ROOM, false)).toBe(false);
-    expect(checkShow(ScreenShow.NONE, ['O1'], known)).toEqual({
-      problem: OFFICES_ONLY_WHEN_CHOSEN,
-    });
+  it('cada televisor, todo lo de sus salas; uno sin salas no muestra nada', () => {
+    const map = officesByScreen(['A', 'B', 'C'], shown, offices);
+    expect([...map.get('A')!]).toEqual(['O1', 'V1']);
+    expect([...map.get('B')!]).toEqual(['O1', 'V1', 'O2']);
+    expect(map.get('C')!.size).toBe(0);
   });
 
-  const officesByRoom = new Map([
-    ['R1', ['O1', 'O2']],
-    ['R2', ['O3']],
-  ]);
-  const tv = (
-    id: string,
-    show: ScreenShow,
-    roomId = 'R1',
-    officeIds: string[] = [],
-  ) => ({
-    id,
-    show,
-    roomId,
-    officeIds,
+  it('el que no tiene sala no sale en ninguno', () => {
+    const all = [...officesByScreen(['A', 'B'], shown, offices).values()];
+    expect(all.some((ids) => ids.has('O3'))).toBe(false);
   });
 
-  it('su sala, los elegidos; el que muestra todo no filtra', () => {
-    const map = officesByScreen(
-      [
-        tv('A', ScreenShow.ROOM),
-        tv('B', ScreenShow.OFFICES, 'R1', ['O3']),
-        tv('C', ScreenShow.ALL),
-        tv('D', ScreenShow.ROOM, 'R9'),
-        tv('E', ScreenShow.NONE),
-      ],
-      officesByRoom,
-    );
-    expect([...map.get('A')!]).toEqual(['O1', 'O2']);
-    expect([...map.get('B')!]).toEqual(['O3']);
-    expect(map.has('C')).toBe(false);
-    expect(map.get('D')!.size).toBe(0);
-    expect(map.get('E')!.size).toBe(0);
-  });
-
-  it('el aviso: consultorios que ningún televisor muestra', () => {
-    const offices = [{ id: 'O1' }, { id: 'O2' }, { id: 'O3' }, { id: 'O4' }];
-    expect(
-      uncoveredOffices(offices, [tv('A', ScreenShow.ROOM)], officesByRoom).map(
-        (o) => o.id,
-      ),
-    ).toEqual(['O3', 'O4']);
-    expect(
-      uncoveredOffices(
-        offices,
-        [tv('A', ScreenShow.ROOM), tv('B', ScreenShow.OFFICES, 'R1', ['O4'])],
-        officesByRoom,
-      ).map((o) => o.id),
-    ).toEqual(['O3']);
-    expect(
-      uncoveredOffices(offices, [tv('C', ScreenShow.ALL)], officesByRoom),
-    ).toEqual([]);
+  it('una sala vacía, o de un televisor que ya no está, no estorba', () => {
+    const extra = [
+      ...shown,
+      { screenId: 'A', roomId: 'S9' },
+      { screenId: 'Z', roomId: 'S1' },
+    ];
+    const map = officesByScreen(['A'], extra, offices);
+    expect([...map.keys()]).toEqual(['A']);
+    expect(map.get('A')!.size).toBe(2);
   });
 });
 
@@ -218,20 +143,27 @@ describe('lo que recibe un televisor', () => {
     expect(slotsForScreen([slot('O2', 'D-PYM')], 'TV-PYM', filter)).toEqual([]);
   });
 
-  it('la ventanilla de admisión sale solo en los de su sala que muestran admisiones', () => {
-    const desk = { ...slot('O7', null), roomId: 'R1' };
-    const withRooms: ScreenFilter = {
+  it('la ventanilla sale solo donde se muestra su sala', () => {
+    const desk = { ...slot('V1', null), roomId: 'R9' };
+    const lists: ScreenFilter = {
       ...filter,
-      screenRoom: new Map([
-        ['TV-PYM', 'R1'],
-        ['TV-SUELTO', 'R2'],
-        // SPEC-41: de la sala R1, pero sin admisiones.
-        ['TV-CONS', null],
-      ]),
+      offices: officesByScreen(
+        ['TV-A', 'TV-B', 'TV-VACIO'],
+        [
+          { screenId: 'TV-A', roomId: 'R9' },
+          { screenId: 'TV-B', roomId: 'R1' },
+        ],
+        [
+          { id: 'V1', roomId: 'R9' },
+          { id: 'O1', roomId: 'R1' },
+        ],
+      ),
     };
-    expect(slotsForScreen([desk], 'TV-CONS', withRooms)).toEqual([]);
-    expect(slotsForScreen([desk], 'TV-PYM', withRooms)).toEqual([desk]);
-    expect(slotsForScreen([desk], 'TV-SUELTO', withRooms)).toEqual([]);
+    expect(slotsForScreen([desk], 'TV-A', lists)).toEqual([desk]);
+    expect(slotsForScreen([desk], 'TV-B', lists)).toEqual([]);
+    expect(slotsForScreen([desk], 'TV-VACIO', lists)).toEqual([]);
+    // Sin ninguna lista leída no se filtra: mejor de más que callar un llamado.
+    expect(slotsForScreen([desk], 'TV-A', NO_FILTER)).toEqual([desk]);
   });
 
   it('D5: el aparato sin voz recibe el llamado sin voz y no la prueba', () => {

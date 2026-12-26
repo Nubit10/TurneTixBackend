@@ -1,5 +1,8 @@
 # SPEC-57 — Auditoría completa: lo que podía tumbar o engañar a la API
 
+> Cambiada por la SPEC-61 (2026-12-25): los consultorios ya no tienen sala; con un solo televisor, el
+> consultorio nuevo sale en él.
+
 Estado: implementada (2026-12-25, v1; pedida por el dueño ese día: «auditar todo el proyecto… que no nos
 puedan tumbar»). Alcance: toda la API. Sin tablas, columnas ni rutas nuevas. Frontend: su SPEC-69.
 

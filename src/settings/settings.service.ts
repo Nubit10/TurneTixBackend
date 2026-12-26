@@ -11,6 +11,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
+import { functionsByDesk } from '../admissions/helpers/desk-functions';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { canAccessSection } from '../auth/interfaces/sections';
 import { Business } from '../businesses/entities/business.entity';
@@ -379,6 +380,9 @@ export class SettingsService {
         officeName: shown.name,
         officeNumber: shown.number,
         namedOnScreen: !!office.screenName,
+        hasFunctions: (
+          await functionsByDesk(this.settingsRepository.manager, businessId)
+        ).has(office.id),
         serviceId: office.serviceId ?? '',
         serviceName: office.service?.name ?? EXAMPLE_SLOT.serviceName,
       };
@@ -435,7 +439,7 @@ export class SettingsService {
 
   private async voiceCatalog(businessId: string) {
     const m = this.settingsRepository.manager;
-    const [services, offices] = await Promise.all([
+    const [services, offices, functions] = await Promise.all([
       m.find(Service, {
         where: { businessId, isActive: true },
         select: { id: true, name: true },
@@ -445,6 +449,7 @@ export class SettingsService {
         where: { businessId, isActive: true },
         order: { name: 'ASC' },
       }),
+      functionsByDesk(m, businessId),
     ]);
     return {
       services: services.map((s) => ({ id: s.id, name: s.name })),
@@ -453,6 +458,7 @@ export class SettingsService {
         ...officeOnScreen(o),
         serviceId: o.serviceId,
         namedOnScreen: !!o.screenName,
+        hasFunctions: functions.has(o.id),
       })),
     };
   }

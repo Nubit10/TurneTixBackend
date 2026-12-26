@@ -8,7 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Not, Repository } from 'typeorm';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Room } from '../rooms/entities/room.entity';
-import { screensOfRooms } from '../screens/helpers/room-screens';
+import { screensShowing } from '../screens/helpers/screens-of-rooms';
 import { requireBusiness, signatureOf } from '../auth/helpers/business-scope';
 import { assertAnySection } from '../auth/helpers/section-access';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -21,8 +21,10 @@ import { SecurityEventsService } from '../security/security-events.service';
 import { Service } from '../services/entities/service.entity';
 import { ServicesService } from '../services/services.service';
 import { PlanLimitsService } from '../plan-limits/plan-limits.service';
-import { onlyRoomOf } from '../rooms/helpers/only-room';
-import { CreateOfficeDto } from './dto/create-office.dto';
+import {
+  type CatalogOfficeDto,
+  CHOOSE_WAITING_ROOM,
+} from './dto/create-office.dto';
 import { ListOfficesDto } from './dto/list-offices.dto';
 import { UpdateOfficeDto } from './dto/update-office.dto';
 import { Office, OFFICE_NAME_UNIQUE } from './entities/office.entity';
@@ -79,7 +81,7 @@ export class OfficesService {
       : { businessId, ...active };
     const offices = await this.officeRepository.find({
       where,
-      relations: { service: true },
+      relations: { service: true, room: true },
       order: { name: 'ASC' },
     });
     return offices.map((o) =>
@@ -94,7 +96,7 @@ export class OfficesService {
 
   async create(
     user: AuthenticatedUser,
-    dto: CreateOfficeDto,
+    dto: CatalogOfficeDto & { roomId: string | null },
     ip: string | null,
   ) {
     const businessId = requireBusiness(user);
@@ -103,7 +105,7 @@ export class OfficesService {
       ? await this.servicesService.findInBusiness(businessId, dto.serviceId)
       : null;
     if (service?.isAdmissions) throw new BadRequestException(DESKS_ELSEWHERE);
-    if (dto.roomId) await this.ensureRoom(businessId, dto.roomId);
+    const room = dto.roomId ? await this.roomOf(businessId, dto.roomId) : null;
     await this.ensureNameFree(businessId, dto.name);
 
     const office = this.officeRepository.create({
@@ -112,13 +114,11 @@ export class OfficesService {
       serviceId: dto.serviceId ?? null,
       isActive: dto.isActive ?? true,
       number: dto.number ?? null,
-      roomId:
-        dto.roomId === undefined
-          ? await onlyRoomOf(this.officeRepository.manager, businessId)
-          : dto.roomId,
       screenName: dto.screenName ?? null,
+      roomId: room?.id ?? null,
     });
     await this.save(office);
+    office.room = room;
     await this.announceRooms(businessId, [office.roomId]);
 
     await this.securityEvents.record({
@@ -126,6 +126,7 @@ export class OfficesService {
       type: EVENTS.MODULO_CREADO,
       success: true,
       identifier: office.name,
+      detail: { salaId: office.roomId },
     });
     return toPublicOffice(office, false);
   }
@@ -138,7 +139,6 @@ export class OfficesService {
   ) {
     const businessId = requireBusiness(user);
     const office = await this.findInBusiness(businessId, id);
-    const roomBefore = office.roomId;
     const inAdmissions = await this.inAdmissions(office);
     const before = toPublicOffice(office, inAdmissions && !!office.roomId);
     if (before.isDesk) {
@@ -155,17 +155,16 @@ export class OfficesService {
       if (service.isAdmissions) throw new BadRequestException(DESKS_ELSEWHERE);
       await this.ensureCanMoveTo(office, service);
     }
-    // SPEC-38: la sala de un consultorio (una sola, D3).
+    const staysInAdmissions =
+      inAdmissions &&
+      (dto.serviceId === undefined || dto.serviceId === office.serviceId);
     if (dto.roomId !== undefined && dto.roomId !== office.roomId) {
-      if (dto.roomId) {
-        // Uno de Admisiones sin sala (de antes) con sala sería una ventanilla.
-        const staysInAdmissions =
-          inAdmissions &&
-          (dto.serviceId === undefined || dto.serviceId === office.serviceId);
-        if (staysInAdmissions) throw new BadRequestException(DESKS_ELSEWHERE);
-        await this.ensureRoom(businessId, dto.roomId);
-      }
-      office.roomId = dto.roomId;
+      if (dto.roomId === null)
+        throw new BadRequestException(CHOOSE_WAITING_ROOM);
+      // Con sala, uno del servicio de admisiones sería una ventanilla.
+      if (staysInAdmissions) throw new BadRequestException(DESKS_ELSEWHERE);
+      office.room = await this.roomOf(businessId, dto.roomId);
+      office.roomId = office.room.id;
     }
     if (dto.name !== undefined) {
       await this.ensureNameFree(businessId, dto.name, id);
@@ -180,20 +179,20 @@ export class OfficesService {
     if (dto.isActive !== undefined) office.isActive = dto.isActive;
 
     await this.save(office);
-    if (office.roomId !== roomBefore)
-      await this.announceRooms(businessId, [roomBefore, office.roomId]);
 
     const after = toPublicOffice(office, false);
     // SPEC-43: los televisores lo repintan sin recargar.
     if (SHOWN_FIELDS.some((f) => before[f] !== after[f]))
       this.realtime.publish(businessId, { type: 'board.changed' });
+    if (before.roomId !== after.roomId)
+      await this.announceRooms(businessId, [before.roomId, after.roomId]);
     await this.securityEvents.record({
       ...signatureOf(user, ip),
       type: EVENTS.MODULO_ACTUALIZADO,
       success: true,
       identifier: office.name,
       detail: {
-        changes: changedFields(before, after),
+        changes: changedFields(withRoomName(before), withRoomName(after)),
         ...(dto.isActive === undefined
           ? {}
           : { estado: dto.isActive ? 'activado' : 'desactivado' }),
@@ -204,7 +203,10 @@ export class OfficesService {
 
   /** Un id de otro negocio responde 404: no se delata que existe. */
   async findInBusiness(businessId: string, id: string): Promise<Office> {
-    const office = await this.officeRepository.findOneBy({ id, businessId });
+    const office = await this.officeRepository.findOne({
+      where: { id, businessId },
+      relations: { room: true },
+    });
     if (!office) throw new NotFoundException(OFFICE_NOT_FOUND);
     return office;
   }
@@ -244,6 +246,25 @@ export class OfficesService {
 
   // ---
 
+  private async roomOf(businessId: string, id: string): Promise<Room> {
+    const room = await this.officeRepository.manager.findOneBy(Room, {
+      id,
+      businessId,
+    });
+    if (!room) throw new NotFoundException(ROOM_NOT_FOUND);
+    return room;
+  }
+
+  /** Los televisores que muestran esas salas cambian lo que muestran. */
+  private async announceRooms(businessId: string, roomIds: (string | null)[]) {
+    const screenIds = await screensShowing(
+      this.officeRepository.manager,
+      roomIds,
+    );
+    if (screenIds.length)
+      this.realtime.publish(businessId, { type: 'screen.changed', screenIds });
+  }
+
   private async inAdmissions(office: Office): Promise<boolean> {
     if (!office.serviceId) return false;
     return this.officeRepository.manager.existsBy(Service, {
@@ -254,28 +275,6 @@ export class OfficesService {
 
   private async isDesk(office: Office): Promise<boolean> {
     return !!office.roomId && (await this.inAdmissions(office));
-  }
-
-  private async ensureRoom(businessId: string, roomId: string) {
-    const exists = await this.officeRepository.manager.existsBy(Room, {
-      id: roomId,
-      businessId,
-    });
-    if (!exists) throw new NotFoundException(ROOM_NOT_FOUND);
-  }
-
-  /** SPEC-38: a los televisores que muestran los consultorios de esas salas. */
-  private async announceRooms(
-    businessId: string,
-    roomIds: ReadonlyArray<string | null>,
-  ) {
-    const screenIds = await screensOfRooms(
-      this.officeRepository.manager,
-      businessId,
-      roomIds,
-    );
-    if (screenIds.length)
-      this.realtime.publish(businessId, { type: 'screen.changed', screenIds });
   }
 
   private async ensureNameFree(
@@ -312,13 +311,20 @@ function changesSomething(
     'serviceId',
     'isActive',
     'number',
-    'roomId',
     'screenName',
+    'roomId',
   ] as const;
   return fields.some(
     (f) => dto[f] !== undefined && (dto[f] ?? null) !== current[f],
   );
 }
+
+/** Para el registro: la sala por su nombre. */
+const withRoomName = (office: ReturnType<typeof toPublicOffice>) => ({
+  ...office,
+  roomId: undefined,
+  room: office.room?.name ?? null,
+});
 
 /** Con el número y el rótulo ya resueltos: el frontend no repite la regla. */
 export function toPublicOffice(office: Office, isDesk: boolean) {
@@ -329,6 +335,14 @@ export function toPublicOffice(office: Office, isDesk: boolean) {
     isActive: office.isActive,
     number: office.number,
     roomId: office.roomId,
+    /** SPEC-62: dónde esperan sus pacientes; null = falta elegirla. */
+    room: office.room
+      ? {
+          id: office.room.id,
+          name: office.room.name,
+          floor: office.room.floor,
+        }
+      : null,
     screenName: office.screenName,
     /** SPEC-46: una ventanilla de admisiones; se maneja en Admisiones. */
     isDesk,

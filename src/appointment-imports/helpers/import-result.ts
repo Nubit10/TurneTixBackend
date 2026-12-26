@@ -47,6 +47,8 @@ export interface SummaryForResult {
   format: FormatUsed;
   moved: number;
   toConfigure: readonly { id: string; name: string }[];
+  /** SPEC-62: consultorios nuevos sin sala de espera. */
+  withoutRoom: readonly string[];
 }
 
 export type ImportTone = 'success' | 'with-problems' | 'nothing';
@@ -150,6 +152,11 @@ function notices(summary: SummaryForResult): string[] {
     ...(toConfigure.length > 0
       ? [
           `Sin consultorio no se puede llamar a los pacientes. Asígnaselo en Profesionales a: ${writtenList(toConfigure.map((p) => p.name))}.`,
+        ]
+      : []),
+    ...(summary.withoutRoom.length > 0
+      ? [
+          `Elige en Consultorios la sala de espera de: ${writtenList(summary.withoutRoom)}. Mientras tanto, sus llamados no salen en ningún televisor.`,
         ]
       : []),
     ...summary.fixedOfficeKept.map(

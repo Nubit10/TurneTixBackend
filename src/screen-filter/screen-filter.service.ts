@@ -1,17 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
-import { EntityManager, In, IsNull, Not } from 'typeorm';
-import { AppointmentsService } from '../appointments/appointments.service';
-import { todayIn } from '../appointments/helpers/local-time';
-import { Business } from '../businesses/entities/business.entity';
+import { EntityManager, IsNull, Not } from 'typeorm';
+import { Office } from '../offices/entities/office.entity';
 import type { RealtimeEvent } from '../realtime/interfaces/realtime-event';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Screen } from '../screens/entities/screen.entity';
 import { isAdsOnly, layoutOf } from '../screens/helpers/screen-display';
-import { Office } from '../offices/entities/office.entity';
-import { ScreenOffice } from '../screens/entities/screen-office.entity';
-import { ScreenShow } from '../screens/interfaces/screen-show';
-import { officesByScreen, type ScreenChoice } from './helpers/coverage';
+import { ScreenRoom } from '../screens/entities/screen-room.entity';
+import { officesByScreen } from './helpers/coverage';
 import { NO_FILTER, type ScreenFilter } from './helpers/screen-filter';
 
 /** Avisos que NO cambian lo que filtra un televisor: no tiran la caché. */
@@ -50,7 +46,6 @@ export class ScreenFilterService implements OnModuleDestroy {
 
   constructor(
     @InjectEntityManager() private readonly manager: EntityManager,
-    private readonly appointments: AppointmentsService,
     realtime: RealtimeService,
   ) {
     this.stopListening = realtime.onPublish((businessId, events) => {
@@ -120,96 +115,34 @@ export class ScreenFilterService implements OnModuleDestroy {
     return loading;
   }
 
-  /** Sin ningún televisor que filtre, no lee más. */
+  /** Sin ningún televisor, no lee más. */
   private async load(businessId: string): Promise<ScreenFilter> {
     const m = this.manager;
     const all = await m.find(Screen, {
       where: { businessId },
       select: {
         id: true,
-        show: true,
-        showAdmissions: true,
         layout: true,
-        roomId: true,
       },
     });
-    const screenRoom = new Map(
-      all.map((s) => [s.id, s.showAdmissions ? (s.roomId ?? null) : null]),
-    );
+    if (all.length === 0) return NO_FILTER;
     const adsOnly = new Set(
       all.filter((s) => isAdsOnly(layoutOf(s.layout))).map((s) => s.id),
     );
-    const filtered = all.filter((s) => s.show !== ScreenShow.ALL);
-    if (filtered.length === 0) return { ...NO_FILTER, adsOnly, screenRoom };
-
-    const choices = await this.choices(businessId, filtered);
-    return {
-      offices: officesByScreen(choices.screens, choices.officesByRoom),
-      adsOnly,
-      screenRoom,
-    };
-  }
-
-  /**
-   * Lo que eligió cada televisor y los consultorios de cada sala (SPEC-38).
-   * También para el aviso del panel.
-   */
-  async choices(
-    businessId: string,
-    screens: ReadonlyArray<Pick<Screen, 'id' | 'show' | 'roomId'>>,
-  ): Promise<{
-    screens: ScreenChoice[];
-    officesByRoom: Map<string, string[]>;
-  }> {
-    const chosen = screens.filter((s) => s.show === ScreenShow.OFFICES);
-    const [inRooms, rows] = await Promise.all([
-      this.manager.find(Office, {
+    const [shown, offices] = await Promise.all([
+      m.find(ScreenRoom, { where: { screen: { businessId } } }),
+      m.find(Office, {
         where: { businessId, roomId: Not(IsNull()) },
         select: { id: true, roomId: true },
       }),
-      chosen.length
-        ? this.manager.find(ScreenOffice, {
-            where: { screenId: In(chosen.map((s) => s.id)) },
-          })
-        : ([] as ScreenOffice[]),
     ]);
-    const officesByRoom = new Map<string, string[]>();
-    for (const o of inRooms)
-      officesByRoom.set(o.roomId!, [
-        ...(officesByRoom.get(o.roomId!) ?? []),
-        o.id,
-      ]);
-    const byScreen = new Map<string, string[]>();
-    for (const r of rows)
-      byScreen.set(r.screenId, [
-        ...(byScreen.get(r.screenId) ?? []),
-        r.officeId,
-      ]);
     return {
-      screens: screens.map((s) => ({
-        id: s.id,
-        show: s.show,
-        roomId: s.roomId,
-        officeIds: byScreen.get(s.id) ?? [],
-      })),
-      officesByRoom,
+      offices: officesByScreen(
+        all.map((s) => s.id),
+        shown,
+        offices,
+      ),
+      adsOnly,
     };
-  }
-
-  /** Consultorio → el médico que hoy atiende en él (pista del panel). */
-  async doctorsToday(businessId: string): Promise<Map<string, string>> {
-    const { timeZone } = await this.manager.findOneOrFail(Business, {
-      where: { id: businessId },
-      select: { id: true, timeZone: true },
-    });
-    const doctors = await this.appointments.doctorsOfDay(
-      businessId,
-      todayIn(timeZone),
-    );
-    const out = new Map<string, string>();
-    for (const { professional: p, attends } of doctors)
-      if (attends && p.isActive && p.officeId && !out.has(p.officeId))
-        out.set(p.officeId, p.name);
-    return out;
   }
 }

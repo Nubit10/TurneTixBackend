@@ -121,7 +121,7 @@ export const SECTIONS: Section[] = [
   { key: 'display', label: 'Pantalla', group: 'Sistema', role: UserRole.ADMIN },
   {
     key: 'screens',
-    label: 'Televisores',
+    label: 'Salas y televisores',
     group: 'Sistema',
     role: UserRole.ADMIN,
     adminOnly: true,

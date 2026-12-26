@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
@@ -12,6 +12,9 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+
+export const CHOOSE_WAITING_ROOM =
+  'Elige la sala de espera donde esperan sus pacientes.';
 
 export class CreateOfficeDto {
   @ApiProperty({ example: 'CONS 01 - CONSULTA EXTERNA' })
@@ -46,14 +49,12 @@ export class CreateOfficeDto {
   @Max(999, { message: 'El número va de 1 a 999.' })
   number?: number | null;
 
-  @ApiPropertyOptional({
-    nullable: true,
+  @ApiProperty({
     format: 'uuid',
-    description: 'SPEC-38: su sala; null = sin sala.',
+    description: 'La sala donde esperan sus pacientes (SPEC-62)',
   })
-  @IsOptional()
-  @IsUUID('all', { message: 'La sala indicada no es válida.' })
-  roomId?: string | null;
+  @IsUUID('all', { message: CHOOSE_WAITING_ROOM })
+  roomId: string;
 
   /** SPEC-43. `null` o vacío lo quita. */
   @ApiPropertyOptional({
@@ -77,3 +78,8 @@ export class CreateOfficeDto {
   })
   screenName?: string | null;
 }
+
+/** El que crea un sistema externo: no sabe de salas (SPEC-62, regla 4). */
+export class CatalogOfficeDto extends OmitType(CreateOfficeDto, [
+  'roomId',
+] as const) {}

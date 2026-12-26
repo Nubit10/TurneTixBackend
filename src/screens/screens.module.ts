@@ -5,7 +5,7 @@ import { BoardModule } from '../board/board.module';
 import { PlanLimitsModule } from '../plan-limits/plan-limits.module';
 import { ScreenFilterModule } from '../screen-filter/screen-filter.module';
 import { ScreenDevice } from './entities/screen-device.entity';
-import { ScreenOffice } from './entities/screen-office.entity';
+import { ScreenRoom } from './entities/screen-room.entity';
 import { Screen } from './entities/screen.entity';
 import { ScreenBoardController } from './screen-board.controller';
 import { ScreenDevicesController } from './screen-devices.controller';
@@ -28,12 +28,7 @@ import { ScreensService } from './screens.service';
   ],
   providers: [ScreensService, ScreenLinkService, ScreenPairingService],
   imports: [
-    TypeOrmModule.forFeature([
-      Screen,
-      ScreenOffice,
-      ScreenDevice,
-      ScreenPairing,
-    ]),
+    TypeOrmModule.forFeature([Screen, ScreenRoom, ScreenDevice, ScreenPairing]),
     AuthModule,
     BoardModule,
     ScreenFilterModule,

@@ -1,6 +1,6 @@
 # SPEC-24 — Logo del negocio: subirlo en Ajustes y verlo en todas las pantallas
 
-Estado: verificada (2026-12-09, v2; aprobada el 2026-12-09: D1 Cloudinary con carpeta por
+Estado: verificada (2026-12-09; v3 del 2026-12-25 sin probar con Cloudinary real; aprobada el 2026-12-09: D1 Cloudinary con carpeta por
 negocio, D2 pública como el monolito, D3 sin tamaños). Alcance: el logo de
 cada negocio (subir, quitar, mostrar) y su aviso en vivo. Deja lista la
 carpeta de videos e imágenes de cada negocio en Cloudinary; subir videos o
@@ -12,6 +12,11 @@ PDF de reportes (fuera de la migración).
 > imagen ya no va en la base: la tabla guarda solo de qué recurso de
 > Cloudinary se trata. La ruta pública redirige a Cloudinary (como el
 > monolito). Más de 5 MB → 413.
+
+> v3 (2026-12-25, pedido del dueño): el logo va en su propia subcarpeta,
+> `<Nombre del negocio>/logo`, y no en `imagenes`. Uno subido antes sigue
+> sirviendo donde está; al cambiarlo, el nuevo va a `logo` y el viejo se borra.
+> Lo que "Resultado" dice de `imagenes/logo-<código>` es de la v2.
 
 ## Problema
 
@@ -25,7 +30,7 @@ ve el logo de fábrica de DigiTurno (lo pone el frontend).
 
 ```
 Ajustes ─► PUT /brand/logo (multipart "file") ─► valida firma y peso
-        ─► API sube a Cloudinary: "<Nombre del negocio>/imagenes/logo-<código>"
+        ─► API sube a Cloudinary: "<Nombre del negocio>/logo/logo-<código>"
         ─► business_logos (qué recurso) ─► canal: brand.changed
 GET /brand            ─► { configured, logo: BrandLogo | null }
 GET /brand/logo/:code ─► 302 a Cloudinary (pública) · 404 sin logo
@@ -38,8 +43,9 @@ servidor, y el archivo se valida antes de gastar una subida.
 
 ```
 <Nombre del negocio>/
-  imagenes/   logo-<código> (y, más adelante, fondos)
-  videos/     (para la spec de videos)
+  logo/       logo-<código>
+  imagenes/   la galería (SPEC-26)
+  videos/     la galería (SPEC-26)
 ```
 
 - El nombre es el del negocio (`businesses.name`), sin `/ \ ? & # % < > :`
@@ -122,7 +128,7 @@ televisores del negocio: `brand.changed { logo: BrandLogo | null }`.
 
 | Archivo | Cambio |
 | --- | --- |
-| `src/media/cloudinary.service.ts`, `media.module.ts` (global) | Nuevo. Firmar, subir, borrar; carpeta del negocio (`imagenes`/`videos`) |
+| `src/media/cloudinary.service.ts`, `media.module.ts` (global) | Nuevo. Firmar, subir, borrar; carpeta del negocio (`logo`/`imagenes`/`videos`) |
 | `src/media/helpers/media.ts` (+ `.spec.ts`) | Nombre de carpeta, firma, tipo de imagen por sus bytes |
 | `src/brand/entities/business-logo.entity.ts` | Nuevo |
 | `src/brand/brand.service.ts`, `brand.controller.ts`, `brand.module.ts` | Nuevos: rutas, aviso y registro |
@@ -139,7 +145,7 @@ televisores del negocio: `brand.changed { logo: BrandLogo | null }`.
 
 ## Criterios de aceptación
 
-1. Subir PNG, JPEG y WEBP: queda en `<Nombre>/imagenes/logo-<código>` en
+1. Subir PNG, JPEG y WEBP: queda en `<Nombre>/logo/logo-<código>` en
    Cloudinary; `GET /brand` lo trae con medidas; la URL abre la imagen; la
    ruta pública redirige a ella.
 2. Subir otro lo reemplaza (la URL cambia de versión); quitar → `logo: null`,

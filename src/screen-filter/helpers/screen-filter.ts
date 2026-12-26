@@ -11,36 +11,28 @@ import type { BoardSlot } from '../../board/helpers/board-photo';
 import type { RealtimeEvent } from '../../realtime/interfaces/realtime-event';
 
 export interface ScreenFilter {
-  /** Televisor → los consultorios que muestra. El que no está aquí muestra todo. */
+  /**
+   * Televisor → los consultorios y ventanillas que muestra (SPEC-62). El que no
+   * está aquí muestra todo: solo pasa con la base fallando.
+   */
   offices: ReadonlyMap<string, ReadonlySet<string>>;
   /** SPEC-35: televisores de publicidad (sin Turnos): ni casillas ni llamados. */
   adsOnly: ReadonlySet<string>;
-  /**
-   * SPEC-36/41: televisor → la sala cuyas ventanillas de admisión muestra;
-   * `null` si no muestra admisiones.
-   */
-  screenRoom: ReadonlyMap<string, string | null>;
 }
 
 export const NO_FILTER: ScreenFilter = {
   offices: new Map(),
   adsOnly: new Set(),
-  screenRoom: new Map(),
 };
 
-type Filterable = Pick<BoardSlot, 'officeId' | 'roomId'>;
+type Filterable = Pick<BoardSlot, 'officeId'>;
 
-/**
- * Si la casilla sale en ESE televisor. Una ventanilla de admisión: solo en los
- * de su sala que muestran admisiones (SPEC-41, regla 1). Lo demás: si muestra
- * todo, siempre.
- */
+/** Si la casilla, de consultorio o de ventanilla, sale en ESE televisor. */
 export function slotForScreen(
   slot: Filterable,
   screenId: string,
   filter: ScreenFilter,
 ): boolean {
-  if (slot.roomId) return filter.screenRoom.get(screenId) === slot.roomId;
   const offices = filter.offices.get(screenId);
   return !offices || offices.has(slot.officeId);
 }
@@ -52,8 +44,7 @@ export function slotsForScreen<S extends Filterable>(
   filter: ScreenFilter,
 ): S[] {
   if (filter.adsOnly.has(screenId)) return [];
-  if (!filter.offices.has(screenId) && !slots.some((s) => s.roomId))
-    return slots;
+  if (!filter.offices.has(screenId)) return slots;
   return slots.filter((s) => slotForScreen(s, screenId, filter));
 }
 

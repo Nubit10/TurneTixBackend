@@ -23,11 +23,12 @@ import {
 import { Business } from '../../businesses/entities/business.entity';
 import { isUniqueViolation } from '../../common/helpers/is-unique-violation';
 import { CounterService } from '../../counter/counter.service';
-import { CreateOfficeDto } from '../../offices/dto/create-office.dto';
+import { CatalogOfficeDto } from '../../offices/dto/create-office.dto';
 import { UpdateOfficeDto } from '../../offices/dto/update-office.dto';
 import { OfficeAlias } from '../../offices/entities/office-alias.entity';
 import { Office } from '../../offices/entities/office.entity';
 import { OfficesService } from '../../offices/offices.service';
+import { onlyRoomId } from '../../rooms/helpers/only-room';
 import { CreateProfessionalDto } from '../../professionals/dto/create-professional.dto';
 import { UpdateProfessionalDto } from '../../professionals/dto/update-professional.dto';
 import { Professional } from '../../professionals/entities/professional.entity';
@@ -521,11 +522,14 @@ export class CommandsService {
         data: { office: await this.officeOut(existing.id), created: false },
       };
     }
-    const created = (await this.offices.create(
+    const created = await this.offices.create(
       actor,
-      await this.parse(CreateOfficeDto, fields),
+      {
+        ...(await this.parse(CatalogOfficeDto, fields)),
+        roomId: await onlyRoomId(this.manager, businessId),
+      },
       null,
-    )) as { id: string };
+    );
     await this.manager.update(
       Office,
       { id: created.id },

@@ -28,6 +28,7 @@ export const TICKET_REFERRAL_UNIQUE = 'tickets_referred_from_unique';
 @Index(['businessId', 'date', 'professionalId', 'status'])
 @Index(['appointmentId'])
 @Index(['businessId', 'date', 'roomId', 'status'])
+@Index('tickets_desk_idx', ['deskId'])
 @Index(TICKET_REFERRAL_UNIQUE, ['referredFromId'], {
   unique: true,
   where: `"referredFromId" IS NOT NULL AND "status" <> 'CANCELLED'`,
@@ -92,6 +93,20 @@ export class Ticket {
   @ManyToOne(() => Room, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'roomId' })
   room?: Room | null;
+
+  /**
+   * SPEC-63: la ventanilla a la que va: solo ella la llama. Null = cualquiera
+   * de su sala. Desde dónde la llamaron es `officeId`.
+   */
+  @Column('uuid', { nullable: true })
+  deskId: string | null;
+
+  @ManyToOne(() => Office, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({
+    name: 'deskId',
+    foreignKeyConstraintName: 'tickets_desk_fk',
+  })
+  desk?: Office | null;
 
   /** El nombre (sin apellido) tal como se registró: `patientName` lo trae completo. */
   @Column('text', { nullable: true })

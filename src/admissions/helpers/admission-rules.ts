@@ -20,6 +20,12 @@ export const NO_ROOM_WITH_DESKS =
   'No hay ninguna sala con ventanillas activas.';
 /** SPEC-47, reglas 1 y 2. */
 export const CHOOSE_ADMISSION = 'Elige a qué sala va.';
+/** SPEC-63: cada persona va a una ventanilla. */
+export const CHOOSE_DESK = 'Elige a qué ventanilla va.';
+export const DESK_OF_ANOTHER_ROOM = 'Esa ventanilla no es de esa sala.';
+export const DESK_JUST_CHANGED =
+  'Esa ventanilla acaba de cambiar. Elige otra vez a dónde va.';
+export const FOR_ANOTHER_DESK = 'Esa persona va a otra ventanilla.';
 export const NOT_YOUR_ADMISSION =
   'No puedes mandar personas a esa sala. Pide al administrador que te la habilite.';
 export const DESK_NOT_FOUND = 'La ventanilla indicada no existe.';
@@ -37,8 +43,6 @@ export const DESK_NUMBER_TAKEN = (n: number) =>
   `Ya hay una ventanilla con el número ${n}. Elige otro.`;
 export const DESK_NAME_TAKEN = (name: string) =>
   `Ya hay un consultorio o ventanilla con el nombre "${name}". Elige otro nombre.`;
-export const ROOM_HAS_DESKS =
-  'Esta sala tiene ventanillas. Bórralas o desactívalas primero.';
 export const SERVICE_BY_APPOINTMENT = (name: string) =>
   `Ya existe el servicio "${name}" por cita. Cámbiale el nombre o pásalo a turnos sin cita para usarlo en admisiones.`;
 /** SPEC-46: la última ventanilla activa de una sala con gente esperando. */
@@ -186,6 +190,33 @@ export function impliedRoom(
 ): string | null {
   if (own && rooms.some((r) => r.id === own)) return own;
   return rooms.length === 1 ? rooms[0].id : null;
+}
+
+/**
+ * SPEC-63, reglas 2 y 3: el puesto de cada persona entre quienes llamaría su
+ * misma ventanilla (las suyas y las de la sala que no tienen ventanilla).
+ * `waiting` viene en el orden en que se llama.
+ */
+export function deskPositions(
+  waiting: ReadonlyArray<{
+    id: string;
+    roomId: string | null;
+    deskId: string | null;
+  }>,
+): Map<string, number> {
+  const positions = new Map<string, number>();
+  const unassigned = new Map<string | null, number>();
+  const assigned = new Map<string, number>();
+  for (const t of waiting) {
+    if (t.deskId) assigned.set(t.deskId, (assigned.get(t.deskId) ?? 0) + 1);
+    else unassigned.set(t.roomId, (unassigned.get(t.roomId) ?? 0) + 1);
+    positions.set(
+      t.id,
+      (unassigned.get(t.roomId) ?? 0) +
+        (t.deskId ? (assigned.get(t.deskId) ?? 0) : 0),
+    );
+  }
+  return positions;
 }
 
 export function waitingMinutes(from: Date, to: Date): number {

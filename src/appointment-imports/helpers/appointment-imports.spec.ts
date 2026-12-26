@@ -413,6 +413,7 @@ describe('Frase para el operador (resultado-de-carga)', () => {
     format: { name: 'Salud Plus', source: 'builtin' as const },
     moved: 0,
     toConfigure: [],
+    withoutRoom: [],
   };
 
   it('SPEC-49: las que se movieron y los médicos sin consultorio', () => {
@@ -438,6 +439,17 @@ describe('Frase para el operador (resultado-de-carga)', () => {
     );
     expect(r.notices[1]).toContain('ANA RUIZ y LUIS DIAZ');
     expect(r.notices[2]).toContain('llegó en el archivo');
+  });
+
+  it('SPEC-62: dice a qué consultorios nuevos les falta la sala de espera', () => {
+    const r = importResult(
+      { ...base, withoutRoom: ['CONS 07', 'CONS 08'] },
+      '2026-12-08',
+    );
+    expect(r.tone).toBe('success');
+    expect(r.notices).toEqual([
+      'Elige en Consultorios la sala de espera de: CONS 07 y CONS 08. Mientras tanto, sus llamados no salen en ningún televisor.',
+    ]);
   });
 
   it('éxito, con problemas y nada', () => {

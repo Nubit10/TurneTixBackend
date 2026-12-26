@@ -1,12 +1,18 @@
 # SPEC-44 — Persona por ventanilla, y el televisor no cambia de tipo
 
 Estado: verificada
-Versión: v1 (2026-12-22)
+Versión: v2 (2026-12-25)
 Aprobación: el dueño lo pidió por escrito el 2026-12-22: "que cree un módulo de
 admisiones (…) donde se creen los módulos de admisiones, las ventanillas que
 tendrá, el usuario que atenderá cada ventanilla"; "si al crear el tv le pone que
 no va a tener sea consultorios o admisiones, que realmente después no lo deje
 agregar".
+
+> v2 (2026-12-25, pedido del dueño: "no tiene sentido que bloquees o que amarres
+> esas configuraciones, siempre se va a poder editar"): **se quita la regla 9**. Lo
+> que muestra un televisor se cambia cuando se quiera con `PATCH /screens/:id`; solo
+> sigue sin poder quedar sin consultorios ni ventanillas (SPEC-41, regla 2). El
+> criterio 5 ya no aplica. Lo de la persona por ventanilla sigue igual.
 
 ## Qué cambia
 
@@ -43,8 +49,8 @@ Un "módulo de admisiones" sigue siendo una sala con ventanillas (SPEC-41).
    403. Quien no tiene, no ve ni puede usar las que son de alguien (403). El
    administrador puede usar cualquiera.
 8. Sin ninguna asignación, todo sigue como antes.
-9. Televisor: pasar `show` de `none` a otro valor, o `showAdmissions` de `false` a
-   `true`, da 400. Quitar sí se puede, dejando al menos uno.
+9. (Quitada en la v2.) Televisor: pasar `show` de `none` a otro valor, o
+   `showAdmissions` de `false` a `true`, daba 400.
 
 ## Criterios de aceptación
 
@@ -63,6 +69,7 @@ Un "módulo de admisiones" sigue siendo una sala con ventanillas (SPEC-41).
 - [x] Televisor que no cambia de tipo
 - [x] Verificación en vivo
 - [x] Prompt del frontend
+- [x] v2: el televisor cambia de tipo cuando se quiera
 
 ## Para el frontend
 

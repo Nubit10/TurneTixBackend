@@ -1,5 +1,7 @@
 # SPEC-38 — El televisor muestra consultorios, y un televisor puede estar en varios aparatos
 
+> Cambiada por la SPEC-61 (2026-12-25): ya no hay `show` ni lista de la sala; cada televisor tiene una sola lista.
+
 Estado: verificada (2026-12-14, v2; aprobada el mismo día con D4 = 3 aparatos y D5 recomendada). Alcance: qué muestra cada televisor
 (SPEC-30, que heredó la cobertura de SPEC-21), consultorios en las salas
 (`offices.roomId`, hoy solo para los puestos de SPEC-36) y la vinculación del

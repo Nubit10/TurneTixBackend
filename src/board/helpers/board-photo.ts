@@ -3,6 +3,7 @@
  * `modulosVisiblesEnPantalla`, `medico-de-la-casilla.ts`). Pura: recibe lo
  * leído de la base y arma las casillas.
  */
+import { deskLabel } from '../../admissions/helpers/desk-functions';
 import { publicName } from '../../tickets/helpers/ticket-order';
 import {
   type BusinessHours,
@@ -31,6 +32,7 @@ export interface BoardSlot {
   officeNumber: number | null;
   seat: string;
   serviceId: string;
+  /** SPEC-63: en una ventanilla, lo que hace (vacío si hace varias cosas). */
   serviceName: string;
   professionalId: string | null;
   professionalName: string | null;
@@ -124,6 +126,8 @@ export interface PhotoInput {
   sharedOffices?: ReadonlySet<string>;
   /** SPEC-36: ventanilla de admisión → su sala. Se ven siempre. */
   deskRooms?: ReadonlyMap<string, string>;
+  /** SPEC-63: ventanilla de admisión → los nombres de lo que hace. */
+  deskFunctions?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Reglas 1–3: qué consultorios se ven hoy. */
@@ -244,8 +248,11 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
       ? onlyOne(input.specialties.get(professionalId))
       : null,
   });
-  const serviceNameOf = (serviceId: string) =>
-    input.serviceNames.get(serviceId) ?? '';
+  const serviceNameOf = (serviceId: string, officeId: string) =>
+    deskLabel(
+      input.deskFunctions?.get(officeId),
+      input.serviceNames.get(serviceId) ?? '',
+    );
   // SPEC-52: el programa y la especialidad, con la abreviatura de Ajustes.
   const doctorFields = (professionalId: string | null) => {
     const { program, specialty } = catalogOf(professionalId);
@@ -288,14 +295,14 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
         publicName: publicName(call.patientName, call.patientFirstName),
         seat: seatOf(office.id, call.professionalId),
         serviceId: call.serviceId,
-        serviceName: serviceNameOf(call.serviceId),
+        serviceName: serviceNameOf(call.serviceId, office.id),
         professionalId: call.professionalId,
         professionalName: call.professionalId
           ? (nameOf.get(call.professionalId) ?? null)
           : null,
         icon: iconOf(
           office,
-          serviceNameOf(call.serviceId),
+          serviceNameOf(call.serviceId, office.id),
           call.professionalId,
         ),
         ticketId: call.id,
@@ -326,10 +333,14 @@ export function buildPhoto(input: PhotoInput): BoardSlot[] {
         publicName: null,
         seat: office.id,
         serviceId,
-        serviceName: serviceNameOf(serviceId),
+        serviceName: serviceNameOf(serviceId, office.id),
         professionalId: doctor?.id ?? null,
         professionalName: doctor?.name ?? null,
-        icon: iconOf(office, serviceNameOf(serviceId), doctor?.id ?? null),
+        icon: iconOf(
+          office,
+          serviceNameOf(serviceId, office.id),
+          doctor?.id ?? null,
+        ),
         ticketId: null,
         calledAt: null,
         timesCalled: 0,

@@ -11,7 +11,7 @@ import { Office } from '../offices/entities/office.entity';
 import { effectiveNumber } from '../offices/helpers/office-number';
 import { Professional } from '../professionals/entities/professional.entity';
 import { Shift } from '../professionals/interfaces/shift';
-import { roomForNewOffice } from '../rooms/helpers/only-room';
+import { onlyRoomId } from '../rooms/helpers/only-room';
 import { Service } from '../services/entities/service.entity';
 import { QueueMode } from '../services/interfaces/queue-mode';
 import { TicketsService } from '../tickets/tickets.service';
@@ -37,6 +37,8 @@ export interface ImportCatalog {
   serviceOfProfessional: Map<string, string>;
   /** SPEC-49, regla 12: sin consultorio no pueden llamar. */
   toConfigure: { id: string; name: string }[];
+  /** SPEC-62: los que creó sin sala de espera, porque hay varias o ninguna. */
+  withoutRoom: string[];
   offices: Map<string, string>;
   professionals: Map<string, string>;
   created: {
@@ -106,6 +108,7 @@ export class ImportCatalogService {
       services: new Map(),
       serviceOfProfessional: new Map(),
       toConfigure: [],
+      withoutRoom: [],
       offices: new Map(),
       professionals: new Map(),
       created: { services: [], offices: [], professionals: [], aliases: [] },
@@ -257,6 +260,7 @@ export class ImportCatalogService {
         const created = await this.createOffice(businessId, key, data);
         catalog.offices.set(key, created.id);
         catalog.created.offices.push(data.name);
+        if (!created.roomId) catalog.withoutRoom.push(created.name);
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
         const raced = await this.knownOffice(businessId, key, data, catalog);
@@ -362,12 +366,8 @@ export class ImportCatalogService {
         name: freeName(data.name, (n) => taken.has(normalizedName(n))),
         externalKey: key,
         serviceId: data.serviceId,
-        roomId: await roomForNewOffice(
-          this.officeRepository.manager,
-          businessId,
-          data.serviceId,
-        ),
         isActive: true,
+        roomId: await onlyRoomId(this.officeRepository.manager, businessId),
       }),
     );
   }

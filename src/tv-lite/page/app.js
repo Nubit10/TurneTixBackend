@@ -71,7 +71,8 @@ var TvLite = (function () {
 
   /** Lo que va debajo del nombre: las columnas activas, menos el lugar, que ya va en la franja. */
   function detailOf(slot, columns, utcOffset) {
-    if (slot.roomId) return trim(slot.place);
+    // Con varias funciones no viene servicio, y la franja ya dice la ventanilla (SPEC-63).
+    if (slot.roomId) return trim(slot.serviceName) ? trim(slot.place) : '';
     var out = [];
     for (var i = 0; i < (columns || []).length; i += 1) {
       var value = '';

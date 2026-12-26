@@ -53,9 +53,10 @@ export class Office {
   isActive: boolean;
 
   /**
-   * La sala del consultorio (SPEC-38, D3: una sola): los televisores que
-   * muestran "su sala" lo muestran. Una VENTANILLA DE ADMISIÓN (SPEC-36) es un
-   * consultorio del servicio Admisiones con sala.
+   * La SALA DE ESPERA desde la que llama a sus pacientes (SPEC-62): sale en los
+   * televisores que muestran esa sala. Es obligatoria al crearlo en el panel;
+   * null solo en los que crea la carga de la agenda, hasta que se les elija.
+   * De la sala de una ventanilla de admisión depende además su fila (SPEC-36).
    */
   @Column('uuid', { nullable: true })
   roomId: string | null;

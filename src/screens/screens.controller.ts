@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Delete,
-  Get,
   Header,
   HttpCode,
   Ip,
@@ -18,14 +17,19 @@ import { ApiTags } from '@nestjs/swagger';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { RequireSection } from '../auth/decorators/require-section.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { DisplayDto, PairScreenDto, UpdateScreenDto } from './dto/screen.dto';
+import {
+  CreateScreenDto,
+  DisplayDto,
+  FloorDisplayDto,
+  PairNewScreenDto,
+  PairScreenDto,
+  ScreenOrderDto,
+  UpdateScreenDto,
+} from './dto/screen.dto';
 import { ScreenPairingService } from './screen-pairing.service';
 import { ScreensService } from './screens.service';
 
-/**
- * Un televisor en el panel "Televisores" (SPEC-30 y 31). Crearlo va en su
- * sala: `POST /rooms/:id/screens`.
- */
+/** Los televisores en el panel «Salas y televisores» (SPEC-30, 31 y 62). */
 @ApiTags('Screens')
 @Controller('screens')
 export class ScreensController {
@@ -34,12 +38,52 @@ export class ScreensController {
     private readonly pairing: ScreenPairingService,
   ) {}
 
-  /** SPEC-38: los consultorios que ningún televisor muestra. */
-  @Get('uncovered-offices')
+  @Post()
   @Header('Cache-Control', 'no-store')
   @RequireSection('screens')
-  uncovered(@GetUser() user: AuthenticatedUser) {
-    return this.screens.uncovered(user);
+  create(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: CreateScreenDto,
+    @Ip() ip: string,
+  ) {
+    return this.screens.create(user, dto, ip || null);
+  }
+
+  /** SPEC-37: crea el televisor y lo vincula con el código que muestra. */
+  @Post('pair')
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('screens')
+  pairNew(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: PairNewScreenDto,
+    @Ip() ip: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    return this.pairing.pairNew(user, dto, ip || null, response);
+  }
+
+  /** Los televisores de un piso, en su orden nuevo. */
+  @Put('order')
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('screens')
+  order(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: ScreenOrderDto,
+    @Ip() ip: string,
+  ) {
+    return this.screens.order(user, dto, ip || null);
+  }
+
+  /** SPEC-31: el mismo diseño y/o contenido a todo un piso. */
+  @Put('display')
+  @Header('Cache-Control', 'no-store')
+  @RequireSection('screens')
+  displayFloor(
+    @GetUser() user: AuthenticatedUser,
+    @Body() dto: FloorDisplayDto,
+    @Ip() ip: string,
+  ) {
+    return this.screens.displayFloor(user, dto, ip || null);
   }
 
   @Patch(':id')

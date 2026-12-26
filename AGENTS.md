@@ -75,10 +75,9 @@ al enviar al médico, `withAppointment`; `bookable` por médico; médico y consu
 buscar por documento) **verificada**; prompt `docs/prompts/SPEC-48-frontend.md`.
 Unificar consultorios y red del hospital, descartadas (el dueño, 2026-12-22). **Hecho (2026-12-22): la API del 3010 y la base local ya
 están en la versión nueva** (fase 2 de SPEC-42, SPEC-44 y SPEC-45); copia y vuelta
-atrás en `docs/PASAR-A-LA-FASE-2.md`. **SPEC-44** (persona por ventanilla y televisor que no cambia de tipo)
+atrás en `docs/PASAR-A-LA-FASE-2.md`. **SPEC-44** (persona por ventanilla; desde la v2, lo que muestra un televisor se cambia siempre)
 **verificada**: `offices.assignedUserId`, `userId` en `/rooms/:id/desks` y `/desks/:id`,
-`assignedTo`; `PATCH /screens/:id` no agrega consultorios ni admisiones a un TV que
-no los tiene; prompt
+`assignedTo`; prompt
 `docs/prompts/SPEC-44-frontend.md`. **SPEC-43** (nombre del consultorio en la pantalla) **verificada**:
 `offices.screenName` es lo que ve y oye el paciente (cartelera, comprobante,
 voz) en lugar del número; `officeOnScreen()` para el paciente,
@@ -154,8 +153,18 @@ guardar en `src/realtime/helpers/live-signals.ts`, `POST …/tickets/:id/typing`
 Fuera de dev, `scripts/sql/spec59-chat-del-soporte.sql` antes de desplegar.
 **SPEC-60** (`GET /my-plan` completo y sin precios, y `business.institution` en los tickets)
 **implementada**: solo campos nuevos, sin SQL.
-**SPEC-52 a 60 están en GitHub** (`main`) desde el 2026-12-25, a pedido del dueño.
-La API del 3010 corre con el código hasta SPEC-60 (2026-12-25). Lo de
+**SPEC-61** (cada televisor tiene una sola lista con los consultorios y las ventanillas que muestra; un
+consultorio ya no tiene sala) **implementada**: sin `show`, `showAdmissions` ni `PUT /rooms/:id/offices`;
+`screenIds` opcional al crear. **En toda base, también en dev, antes de arrancar esta versión:** parar la API,
+`pg_dump` y `scripts/sql/spec61-una-lista-por-televisor.sql`; al revés, los televisores quedan vacíos.
+**SPEC-62** (piso → sala de espera → consultorios y ventanillas; el televisor muestra salas de su piso) **implementada**.
+**En toda base, antes de arrancar esta versión:** parar la API, `pg_dump`, `spec61-…sql` si falta y
+`scripts/sql/spec62-pisos-y-salas.sql`.
+**SPEC-63** (funciones de las ventanillas, y cada ventanilla con su fila: el portero elige a cuál va la persona)
+**implementada**. Antes de arrancarla, en toda base: parar la API, `pg_dump` y
+`scripts/sql/spec63-funciones-de-ventanillas.sql`, después del de la SPEC-62.
+**SPEC-52 a 63 están en GitHub** (`main`), con la SPEC-24 v3 y la SPEC-44 v2, desde el 2026-12-26, a pedido del dueño.
+La API del 3010 y la base local ya están en esa versión. Lo de
 antes, en `D:\MVPs\DigiTurno\respaldos`: `antes-de-spec49-y-50-2026-12-22.dump` y `dist-spec48-2026-12-22/`.
 SPEC-34 (conector que entra al sistema del negocio y trae la agenda)
 **verificada** (D2 solo agenda, D3 uno por negocio): `src/integrations/connector`,
@@ -263,7 +272,7 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-21](docs/specs/SPEC-21-grupos-de-tv.md) | Grupos de TV: cada televisor muestra solo lo suyo | verificada | **Reemplazada por SPEC-30** (sus reglas de cobertura siguen, por TV). Módulo 9, parte 3/3. 88/88 en vivo + 14 unitarias. `src/screen-groups`: `/screen-groups` (CRUD, PIN, `general-pin`, `presentation`, `uncovered-doctors`), `PUT /screens/:id/group`; foto y `ticket.called` filtrados (`adapt` por conexión). D1 PIN general cedido, D2 rotulado por TV, D3 `screens.groupId` |
 | [SPEC-22](docs/specs/SPEC-22-voz-del-llamado.md) | Voz del llamado: qué se dice y cómo llega a la sala | verificada | Módulo 10, parte 1/2. v2, 47/47 en vivo + 12 unitarias. `GET/PUT /settings/voice`, `preview`, `test`; texto armado en el servidor en `ticket.called.voice`, `voice.test`, `voiceId` en la foto. D1 partir (Piper en SPEC-23), D2 frase general + por servicio, D3 la prueba a todos los canales |
 | [SPEC-23](docs/specs/SPEC-23-audio-de-la-voz-con-piper.md) | Audio de la voz: el servidor genera lo que dice la sala (Piper) | verificada | Módulo 10, parte 2/2. v2, 27/27 con Piper + 5/5 sin Piper + 20 unitarias. `src/voice`: `GET /screens/voice/:id`, `/tickets/board/voice/:id`, `POST /settings/voice/listen`, `serverVoice`; registro y caché en memoria por negocio, cola con prioridad, precalentar fila/siguiente/prueba, 503 sin Piper. Modelo fijado a `v1.0.0`. Instalación: `docs/VOZ-VPS.md` |
-| [SPEC-24](docs/specs/SPEC-24-logo-del-negocio.md) | Logo del negocio: subirlo en Ajustes y verlo en todas las pantallas | verificada | v2, 41/41 en vivo con Cloudinary real + 6 unitarias. `src/media` (Cloudinary global, carpeta `<Nombre del negocio>/imagenes` y `/videos`), `src/brand`: `GET /brand`, `PUT/DELETE /brand/logo` (multipart, PNG/JPG/WEBP ≤ 5 MB), `GET /brand/logo/:code` pública (302), `/screens/brand`, `brand.changed`. D1 Cloudinary por negocio, D2 pública, D3 sin tamaños |
+| [SPEC-24](docs/specs/SPEC-24-logo-del-negocio.md) | Logo del negocio: subirlo en Ajustes y verlo en todas las pantallas | verificada | v2, 41/41 en vivo con Cloudinary real + 6 unitarias. `src/media` (Cloudinary global, carpetas `<Nombre del negocio>/imagenes`, `/videos` y, desde la v3 del 2026-12-25, `/logo`; la v3 está sin probar con Cloudinary real), `src/brand`: `GET /brand`, `PUT/DELETE /brand/logo` (multipart, PNG/JPG/WEBP ≤ 5 MB), `GET /brand/logo/:code` pública (302), `/screens/brand`, `brand.changed`. D1 Cloudinary por negocio, D2 pública, D3 sin tamaños |
 | [SPEC-25](docs/specs/SPEC-25-entrada-del-medico-solo-con-pin.md) | Entrada del médico solo con su PIN (sin código del negocio) | descartada | El dueño la descartó (2026-12-09): se queda el código del negocio. Proponía: PIN único en toda la plataforma, `POST /doctor/session { pin }` con `business` en la respuesta, `lock` sin código, migrar huellas al arrancar. Faltan D1 (escribir PIN a mano), D2 (freno por IP / 8 dígitos), D3 (`businessCode` viejo) |
 | [SPEC-26](docs/specs/SPEC-26-galeria-de-imagenes-y-videos.md) | Galería del negocio: imágenes y videos para el fondo del televisor | verificada | v2, 38/38 en vivo con Cloudinary + 6 unitarias. `src/media`: `GET/POST /media`, `DELETE /media/:id` (`<Nombre>/imagenes` y `/videos`, subida por la API a disco temporal), `backgroundKind` en ajustes y foto de la cartelera. D1 por la API, D2 video 50 MB / 3 min, D3 20 imágenes y 5 videos |
 | [SPEC-27](docs/specs/SPEC-27-historial-y-reportes.md) | Historial de turnos y Reportes: lo que pasó en días anteriores | verificada | 55/55 en vivo + 15 unitarias. `src/history`: `GET /history` (citas y médicos por día); `src/reports`: `GET /reports/tickets` (filas, `summary`, `byProfessional` con conteos SQL). Periodo ≤ 92 días, 10 000 filas, freno `history` con `Retry-After`, `HISTORICO_CONSULTADO` con varios días. D1 PDF en el navegador, D2 resúmenes en el servidor, D3 rellamados de `TURNO_RECUPERADO` |
@@ -283,7 +292,7 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-41](docs/specs/SPEC-41-ventanillas-de-admisiones-y-envio-al-consultorio.md) | Ventanillas de admisiones y envío de la persona al consultorio | verificada | v3, 87/87 en vivo (SSE real) + 441 unitarias. D1 un TV muestra consultorios, admisiones o ambas (`show: none`, `showAdmissions`); "puesto" → "ventanilla"; módulo sugerido; consultorios por admisionista; `refer` cierra admisión y crea el turno del médico en una transacción (D2 lugar = hora del envío), `direct` sin portero. D3 `counter` = "Turnos por servicio", D4 sin médico no se elige. Prompt: `docs/prompts/SPEC-41-frontend.md` |
 | [SPEC-42](docs/specs/SPEC-42-sin-codigos-ni-numeros-de-turno.md) | Sin códigos ni números de turno: siempre por el nombre | en curso | v2. **Fases 1 y 2 verificadas**: 78/78 y 89/89 en vivo (la 2, en una copia de la base) + 445 unitarias. Fase 1: agrega `ticketId`, `patientName` siempre, prefijo opcional (interno, `prefixAuto`), `already_waiting` en ventanilla, mensajes con el nombre, orden por llegada e `id`, logo por `id`. Fase 2: los quita, `POST` para buscar en la agenda. La base local y el 3010, en la fase 2 desde el 2026-12-22; después del 2026-12-28, el código del negocio. Prompt: `docs/prompts/SPEC-42-fase-2-frontend.md` |
 | [SPEC-43](docs/specs/SPEC-43-nombre-del-consultorio-en-la-pantalla.md) | Nombre del consultorio en la pantalla | verificada | v2, 60/60 en vivo (agenda XML, SSE y audio reales) + 451 unitarias. `offices.screenName` manda sobre el número en cartelera, `ticket.called`, comprobante y voz (`officeSaidAs` manda sobre él); el personal y la carga siguen con `name`. `POST /offices` completo en una petición; `board.changed`. v2: la carga reconoce por nombre el creado a mano, aunque tenga otro número o servicio. Prompt: `docs/prompts/SPEC-43-frontend.md` |
-| [SPEC-44](docs/specs/SPEC-44-persona-por-ventanilla-y-televisor-fijo.md) | Persona por ventanilla, y el televisor no cambia de tipo | verificada | 41/41 en vivo + 445 unitarias. Una admisionista por ventanilla (`assignedTo`), solo usa la suya (403); asignar fija `users.roomId`. TV sin consultorios o sin admisiones: 400 al agregarlos. Prompt: `docs/prompts/SPEC-44-frontend.md` |
+| [SPEC-44](docs/specs/SPEC-44-persona-por-ventanilla-y-televisor-fijo.md) | Persona por ventanilla, y el televisor no cambia de tipo | verificada | 41/41 en vivo + 445 unitarias. Una admisionista por ventanilla (`assignedTo`), solo usa la suya (403); asignar fija `users.roomId`. v2 (2026-12-25): se quita el candado, lo que muestra un TV se cambia siempre. Prompt: `docs/prompts/SPEC-44-frontend.md` |
 | [SPEC-45](docs/specs/SPEC-45-lo-que-le-falta-al-frontend.md) | Lo que al frontend le falta del backend | verificada | 32/32 en vivo + 447 unitarias. `name` en `/brand`, `/screens/brand` y `brand.changed`; `GET /tickets/today` para la sección `tickets`. Sin columnas nuevas. Unificar consultorios y red del hospital, descartadas por el dueño |
 | [SPEC-46](docs/specs/SPEC-46-flujos-que-se-contradicen.md) | Flujos que se contradicen | verificada | 57/57 en vivo + 451 unitarias. Con pacientes hoy no se desactiva consultorio, servicio ni médico (`src/tickets/helpers/out-of-use.ts`); ventanillas solo por `/desks`; última ventanilla y admisionista atendiendo, 409; un TV no acepta ventanillas en `officeIds`. Sin columnas nuevas. Prompt: `docs/prompts/SPEC-46-frontend.md` |
 | [SPEC-47](docs/specs/SPEC-47-del-portero-al-consultorio.md) | Del portero al consultorio | verificada | 52/52 en vivo (SSE real) + 453 unitarias. Admisiones por portero (`admissionRoomIds`, vacía = todas) y elección obligatoria con varias (400; reemplaza el envío solo a la menos llena de SPEC-41); ventanilla desde la cuenta (`deskId`, `null` = la elige al entrar); `openBy`. D1 una fila por admisión: llama la primera que se libere. Tabla `user_admission_rooms`. Prompt: `docs/prompts/SPEC-47-frontend.md` |
@@ -300,28 +309,31 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-58](docs/specs/SPEC-58-horario-de-soporte-configurable.md) | El dueño fija el horario del soporte y ningún ticket se queda sin aviso | implementada | `support_hours` (una fila) y `GET/PUT /platform/support/hours`: semana con hasta 3 tramos por día, festivos y días especiales; `closure` y `upcoming` en `schedule`. Avisos con 3 intentos, espera de 7 días y sonido a toda hora (`ringOffHours`). Probada con un Chrome real: el aviso sale en menos de 1 s. v2: cerrado fuera de servicio (`receiving`, 409 `support_off_hours`), con `acceptsOffHours` para recibir. Falta un celular real |
 | [SPEC-59](docs/specs/SPEC-59-chat-del-soporte-en-vivo.md) | El chat del soporte en vivo: escribiendo, en línea y saludo | implementada | `support.typing` y `support.presence` por los canales SSE que ya había, sin número ni repetición; `POST …/tickets/:id/typing` en las tres puertas; `other: { person, online }` en el detalle; 10 s de espera antes de salir de línea. Saludo por la hora al abrir y con el primer mensaje de cada día (`isAutomatic`), que no cuenta como respuesta. 31 comprobaciones en una copia + 629 unitarias. Fuera de dev: `scripts/sql/spec59-chat-del-soporte.sql` |
 | [SPEC-60](docs/specs/SPEC-60-plan-visible-y-origen-del-ticket.md) | La institución ve su plan completo y el ticket dice de qué institución viene | implementada | `GET /my-plan` con lo que incluye el plan (`base` si contiene a otro), vigencia, `awaitingFirstPayment` y uso por sede; nunca precios. `business.institution` en los tickets, en la búsqueda y en los avisos. Sin tablas, columnas ni rutas nuevas. Probada en una copia + 635 unitarias |
+| [SPEC-61](docs/specs/SPEC-61-una-sola-lista-por-televisor.md) | Una sola lista por televisor: consultorios y ventanillas | implementada | `screen_offices` es lo único que decide qué muestra un TV; puede quedar vacía. Cambia las SPEC-38, 41, 46 y 57. `screenIds` opcional en `POST /offices` y `/rooms/:id/desks` (sin él, el único TV de turnos); `uncovered-offices` con ventanillas (`isDesk`, `roomName`). Migración sin diferencias en una copia y en la base local + 25 comprobaciones de la API + 637 unitarias. SQL obligatorio antes de arrancar: `scripts/sql/spec61-una-lista-por-televisor.sql` |
+| [SPEC-62](docs/specs/SPEC-62-pisos-salas-de-espera-y-televisores.md) | Pisos, salas de espera y televisores | implementada | Reemplaza el modelo de la SPEC-61. `rooms.floor` es un número; consultorio y ventanilla exigen sala; el televisor es de un piso (`floor`) y muestra salas de ese piso (`roomIds`, tabla `screen_rooms`). `GET /rooms` da `rooms`, `screens` y `withoutRoom`. Piso y sala en el comprobante y en Reportes (filtros). SQL obligatorio antes de arrancar: `scripts/sql/spec62-pisos-y-salas.sql` |
+| [SPEC-63](docs/specs/SPEC-63-funciones-y-fila-por-ventanilla.md) | Funciones de las ventanillas y una fila por ventanilla | implementada | Catálogo `/desk-functions` y `functionIds` en las ventanillas (tablas `desk_functions` y `office_functions`). `tickets.deskId`: a cuál va; null = cualquiera de su sala. Cambia «una fila por sala» de las SPEC-36 y 47: cada ventanilla llama solo a los suyos. El televisor dice la función si es una sola. 57 comprobaciones de la API en una copia + 640 unitarias. SQL obligatorio antes de arrancar: `scripts/sql/spec63-funciones-de-ventanillas.sql` |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-25** — Funciones de las ventanillas y una fila por ventanilla (SPEC-63, pedido del dueño), con la SPEC-75
+  del frontend. Base local migrada; copia previa en `Turnetix/respaldos/antes-de-spec63-2026-12-25.dump`. 640
+  unitarias y 57 comprobaciones de la API en una copia. En GitHub.
+
+- **2026-12-25** — Piso, sala de espera, consultorios y ventanillas (SPEC-62, aprobada por el dueño), con la
+  SPEC-74 del frontend. Base local migrada sin cambios en lo que muestra cada televisor; copia previa en
+  `Turnetix/respaldos/antes-de-spec62-2026-12-25.dump`. 637 unitarias y 100 comprobaciones de la API. En GitHub.
+
+- **2026-12-25** — Una sola lista por televisor, con consultorios y ventanillas (SPEC-61, aprobada por el dueño),
+  con la SPEC-73 del frontend. Base local migrada sin cambios en lo que muestra cada televisor. 637 unitarias. En
+  GitHub, igual que la SPEC-24 v3 y la SPEC-44 v2. Faltan las llaves de Cloudinary en este equipo.
+
+- **2026-12-25** — El logo va en `<Nombre del negocio>/logo` (SPEC-24 v3) y lo que muestra un televisor se
+  cambia siempre (SPEC-44 v2), pedidos del dueño. 638 unitarias y el televisor en una copia de la base. En
+  GitHub.
 
 - **2026-12-25** — La institución ve su plan completo y el ticket dice de qué institución viene (pedido del
   dueño). SPEC-60 implementada y probada en una copia de la base, con la SPEC-72 del frontend. 635 unitarias.
   En GitHub.
-
-- **2026-12-25** — Soporte cerrado fuera de servicio (SPEC-58 v2) y chat en vivo: escribiendo, en línea y
-  saludo automático (SPEC-59), pedidos del dueño. Probados en una copia de la base con las SPEC-70 y 71 del
-  frontend. 629 unitarias. En GitHub.
-
-- **2026-12-25** — El dueño fija el horario del soporte (pedido suyo) y revisión de sus avisos. SPEC-58
-  implementada y probada en vivo contra la base local, con la SPEC-70 del frontend: horario, tickets de
-  cada rol, chat y avisos en un Chrome real. 619 unitarias. En GitHub. Falta un celular real (HTTPS).
-
-- **2026-12-25** — Auditoría completa (pedido del dueño). SPEC-57 implementada y atacada en copias de la
-  base, con la SPEC-69 del frontend. 604 unitarias. En GitHub. Faltan nginx y HTTPS en la VPS.
-
-- **2026-12-24** — Soporte técnico, clientes, planes, pagos y sedes (pedido del dueño). SPEC-55 y 56
-  implementadas y probadas en vivo contra la base local, con las SPEC-66, 67 y 68 del frontend y una
-  prueba de usabilidad por tareas. 543 unitarias. En GitHub. Faltan la revisión del dueño y un aviso
-  en un celular real (HTTPS).
 
 ---
 

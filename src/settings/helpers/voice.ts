@@ -8,6 +8,7 @@
  * por servicio.
  */
 import type { CallVoice } from '../../realtime/interfaces/realtime-event';
+import { ADMISSIONS_PHRASE } from '../../admissions/helpers/admission-rules';
 import { withNameAccent } from './name-accents';
 import { speakerOf } from './speakers';
 
@@ -234,6 +235,11 @@ export interface VoiceInput {
   placeByName?: boolean;
   /** SPEC-43: `officeName` es su nombre en pantalla: se dice ese y nada más. */
   namedOnScreen?: boolean;
+  /**
+   * SPEC-63: una ventanilla con funciones no es "admisiones": con la frase de
+   * fábrica se dice por su nombre; una escrita por el negocio se respeta.
+   */
+  hasFunctions?: boolean;
   timesCalled: number;
   calledAt: string | null;
   patientName?: string | null;
@@ -333,6 +339,7 @@ export function officeSaid(
     | 'serviceId'
     | 'placeByName'
     | 'namedOnScreen'
+    | 'hasFunctions'
   >,
 ): string {
   const { phrase, own } = phraseOf(voice, slot.serviceId);
@@ -342,7 +349,13 @@ export function officeSaid(
     return /^\d+$/.test(said)
       ? withNumber(phrase, said) || place
       : withoutLeftovers(said) || place;
-  if (slot.namedOnScreen || (slot.placeByName && !own)) return place;
+  const factoryPhrase = !own || phrase === ADMISSIONS_PHRASE;
+  if (
+    slot.namedOnScreen ||
+    (slot.placeByName && !own) ||
+    (slot.hasFunctions && factoryPhrase)
+  )
+    return place;
   if (slot.officeNumber === null)
     return own ? withNumber(phrase, null) || place : place;
   return withNumber(phrase, String(slot.officeNumber)) || place;
@@ -489,6 +502,7 @@ export function voicePreviews(
     number: number | null;
     serviceId: string | null;
     namedOnScreen?: boolean;
+    hasFunctions?: boolean;
   }>,
 ): VoicePreviews {
   return {
@@ -512,6 +526,7 @@ export function voicePreviews(
           officeNumber: o.number,
           serviceId: o.serviceId ?? '',
           namedOnScreen: o.namedOnScreen,
+          hasFunctions: o.hasFunctions,
         }),
       ]),
     ),

@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, In, IsNull, Not } from 'typeorm';
+import { functionsByDesk } from '../admissions/helpers/desk-functions';
 import { AppointmentsService } from '../appointments/appointments.service';
 import { Appointment } from '../appointments/entities/appointment.entity';
 import {
@@ -94,6 +95,8 @@ interface PlacesOfDay {
   shared: ReadonlySet<string>;
   /** Ventanilla de admisión → su sala. */
   deskRooms: ReadonlyMap<string, string>;
+  /** SPEC-63: ventanilla → los nombres de lo que hace. */
+  deskFunctions: ReadonlyMap<string, readonly string[]>;
   /** Médico → su nombre y el consultorio desde el que atiende hoy. */
   doctors: ReadonlyMap<string, { name: string; officeId: string | null }>;
 }
@@ -122,6 +125,7 @@ function textFrom(loaded: Loaded, office: Office, ticket: Ticket): string {
     officeNumber: shown.number,
     placeByName: places.shared.has(office.id),
     namedOnScreen: loaded.named.has(office.id),
+    hasFunctions: places.deskFunctions.has(office.id),
     serviceId: ticket.serviceId,
     serviceName: loaded.serviceNames.get(ticket.serviceId) ?? '',
     professionalName: doctorId
@@ -249,7 +253,11 @@ export class BoardService implements OnModuleDestroy {
     });
     const queues = new Map<string, Ticket[]>();
     for (const ticket of waiting.sort(ticketOrder)) {
-      const key = ticket.professionalId ?? ticket.roomId ?? ticket.serviceId;
+      const key =
+        ticket.professionalId ??
+        ticket.deskId ??
+        ticket.roomId ??
+        ticket.serviceId;
       queues.set(key, [...(queues.get(key) ?? []), ticket]);
     }
     const spoken: Array<{ position: number; text: string }> = [];
@@ -279,6 +287,9 @@ export class BoardService implements OnModuleDestroy {
           ?.officeId ?? places.doctors.get(doctorId)?.officeId;
       return places.offices.filter((o) => o.id === officeId);
     }
+    // SPEC-63: solo la llama la ventanilla a la que va.
+    if (ticket.deskId)
+      return places.offices.filter((o) => o.id === ticket.deskId);
     if (position >= AHEAD_PER_DESK) return [];
     return places.offices
       .filter((o) =>
@@ -298,43 +309,51 @@ export class BoardService implements OnModuleDestroy {
     const today = todayIn(timeZone);
     const now = wallClockOf(new Date(), timeZone).time;
 
-    const [settingsRow, offices, services, doctors, appointments, tickets] =
-      await Promise.all([
-        this.settings.ofBusiness(businessId),
-        m.find(Office, {
-          where: { businessId, isActive: true },
-          relations: { service: true },
-        }),
-        m.find(Service, {
-          where: { businessId },
-          select: { id: true, name: true, queueMode: true, isAdmissions: true },
-        }),
-        this.appointments.doctorsOfDay(businessId, today),
-        m.find(Appointment, {
-          where: { businessId, date: today },
-          select: {
-            id: true,
-            professionalId: true,
-            startsAt: true,
-            status: true,
-            patientDocument: true,
+    const [
+      settingsRow,
+      offices,
+      services,
+      doctors,
+      appointments,
+      tickets,
+      functions,
+    ] = await Promise.all([
+      this.settings.ofBusiness(businessId),
+      m.find(Office, {
+        where: { businessId, isActive: true },
+        relations: { service: true },
+      }),
+      m.find(Service, {
+        where: { businessId },
+        select: { id: true, name: true, queueMode: true, isAdmissions: true },
+      }),
+      this.appointments.doctorsOfDay(businessId, today),
+      m.find(Appointment, {
+        where: { businessId, date: today },
+        select: {
+          id: true,
+          professionalId: true,
+          startsAt: true,
+          status: true,
+          patientDocument: true,
+        },
+      }),
+      m.find(Ticket, {
+        where: [
+          // Abiertos y llamados: las casillas ocupadas.
+          {
+            businessId,
+            date: today,
+            status: In(OPEN),
+            officeId: Not(IsNull()),
+            calledAt: Not(IsNull()),
           },
-        }),
-        m.find(Ticket, {
-          where: [
-            // Abiertos y llamados: las casillas ocupadas.
-            {
-              businessId,
-              date: today,
-              status: In(OPEN),
-              officeId: Not(IsNull()),
-              calledAt: Not(IsNull()),
-            },
-            // Llamados alguna vez hoy: su consultorio se ve.
-            { businessId, date: today, firstCalledAt: Not(IsNull()) },
-          ],
-        }),
-      ]);
+          // Llamados alguna vez hoy: su consultorio se ve.
+          { businessId, date: today, firstCalledAt: Not(IsNull()) },
+        ],
+      }),
+      functionsByDesk(m, businessId),
+    ]);
     const board = boardSettingsOf(settingsRow);
     const { columns } = board;
     const voice = storedVoice(settingsRow.voice);
@@ -350,6 +369,12 @@ export class BoardService implements OnModuleDestroy {
     const deskRooms = new Map(
       inUse.flatMap((o) =>
         o.service?.isAdmissions && o.roomId ? [[o.id, o.roomId] as const] : [],
+      ),
+    );
+
+    const deskFunctions = new Map(
+      [...functions].flatMap(([id, list]) =>
+        deskRooms.has(id) ? [[id, list.map((f) => f.name)] as const] : [],
       ),
     );
 
@@ -423,6 +448,7 @@ export class BoardService implements OnModuleDestroy {
       specialties,
       sharedOffices: shared,
       deskRooms,
+      deskFunctions,
     });
 
     // La voz, con el nombre aunque la columna esté apagada (regla 7).
@@ -443,6 +469,7 @@ export class BoardService implements OnModuleDestroy {
           // SPEC-39: una ventanilla se dice por su nombre.
           placeByName: shared.has(slot.officeId),
           namedOnScreen: named.has(slot.officeId),
+          hasFunctions: deskFunctions.has(slot.officeId),
           patientName: sayName ? call.patientName : null,
           patientFirstName: call.patientFirstName,
           program: doctor ? onlyOne(programs.get(doctor)) : null,
@@ -455,6 +482,7 @@ export class BoardService implements OnModuleDestroy {
         offices: inUse,
         shared,
         deskRooms,
+        deskFunctions,
         doctors: new Map(
           doctors.map(({ professional: p }) => [
             p.id,

@@ -18,9 +18,10 @@ describe('carpetas del negocio', () => {
   it('sin nada útil en el nombre, el código', () => {
     expect(businessFolder(' /// ', 'mi-codigo')).toBe('mi-codigo');
   });
-  it('subcarpetas imagenes y videos', () => {
+  it('subcarpetas imagenes, videos y logo', () => {
     expect(mediaFolder('Prueba', 'p', 'images')).toBe('Prueba/imagenes');
     expect(mediaFolder('Prueba', 'p', 'videos')).toBe('Prueba/videos');
+    expect(mediaFolder('Prueba', 'p', 'logo')).toBe('Prueba/logo');
   });
 });
 

@@ -57,9 +57,10 @@ export class BrandService {
   }
 
   /**
-   * Sube el logo a "<Nombre>/imagenes/logo-<código>" y lo pone en todas las
-   * pantallas. Si el negocio cambió de nombre, el de la carpeta vieja se
-   * borra después (nunca antes: si la subida falla, el viejo sigue).
+   * Sube el logo a "<Nombre>/logo/logo-<código>" y lo pone en todas las
+   * pantallas. Si el anterior estaba en otra carpeta (el negocio cambió de
+   * nombre, o es de cuando el logo iba en `imagenes`), se borra después (nunca
+   * antes: si la subida falla, el viejo sigue).
    */
   async upload(
     user: AuthenticatedUser,
@@ -75,7 +76,7 @@ export class BrandService {
     const previous = await this.logoRepository.findOneBy({ businessId });
     const uploaded = await this.cloudinary.uploadImage(
       file,
-      mediaFolder(business.name, business.code, 'images'),
+      mediaFolder(business.name, business.code, 'logo'),
       logoName(business.code),
     );
     const saved = await this.logoRepository.save(

@@ -1,5 +1,8 @@
 # SPEC-41 — Ventanillas de admisiones y envío de la persona al consultorio
 
+> Cambiada por la SPEC-61 (2026-12-25): ya no hay `show` ni `showAdmissions`; las ventanillas se marcan en la
+> lista del televisor.
+
 Estado: verificada (2026-12-21, v3; aprobada por el dueño el mismo día). Alcance:
 qué muestra un televisor (SPEC-38), admisiones (SPEC-36), usuarios (SPEC-02) y
 la fila del médico (SPEC-13/15).

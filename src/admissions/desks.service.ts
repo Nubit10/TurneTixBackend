@@ -14,9 +14,10 @@ import { todayIn } from '../appointments/helpers/local-time';
 import { Business } from '../businesses/entities/business.entity';
 import { normalizedName } from '../common/helpers/normalized-name';
 import { Office } from '../offices/entities/office.entity';
+import { effectiveNumber } from '../offices/helpers/office-number';
 import { RealtimeService } from '../realtime/realtime.service';
 import { Room } from '../rooms/entities/room.entity';
-import { Screen } from '../screens/entities/screen.entity';
+import { screensShowing } from '../screens/helpers/screens-of-rooms';
 import {
   EVENTS,
   type SecurityEventType,
@@ -48,6 +49,11 @@ import {
   ROOM_NOT_FOUND,
   SERVICE_BY_APPOINTMENT,
 } from './helpers/admission-rules';
+import {
+  functionsByDesk,
+  type PublicFunction,
+  setDeskFunctions,
+} from './helpers/desk-functions';
 
 /** Una ventanilla como la ve el panel de Salas (SPEC-36). */
 export interface PublicDesk {
@@ -59,6 +65,11 @@ export interface PublicDesk {
   busyBy: { userId: string; name: string } | null;
   /** SPEC-44: la admisionista que la atiende, o null. */
   assignedTo: { userId: string; name: string } | null;
+  /** SPEC-63: lo que hace, y cuántas personas van hoy a ella. */
+  functions: PublicFunction[];
+  waiting: number;
+  /** Alguien la está atendiendo ahora (llamó hace poco o la tiene abierta). */
+  inUse: boolean;
 }
 
 export interface RoomAdmissions {
@@ -127,7 +138,7 @@ export class DesksService {
     if (!service) return result;
     const today = await this.todayOf(businessId);
     const now = Date.now();
-    const [desks, open, waiting, recent] = await Promise.all([
+    const [desks, open, waiting, recent, functions] = await Promise.all([
       this.manager.find(Office, {
         where: { businessId, serviceId: service.id, roomId: Not(IsNull()) },
         order: { number: 'ASC' },
@@ -145,6 +156,7 @@ export class DesksService {
       this.manager
         .createQueryBuilder(Ticket, 't')
         .select('t.roomId', 'roomId')
+        .addSelect('t.deskId', 'deskId')
         .addSelect('COUNT(*)::int', 'count')
         .where('t.businessId = :businessId', { businessId })
         .andWhere('t.date = :today', { today })
@@ -152,7 +164,8 @@ export class DesksService {
         .andWhere('t.status = :waiting', { waiting: TicketStatus.WAITING })
         .andWhere('t.roomId IS NOT NULL')
         .groupBy('t.roomId')
-        .getRawMany<{ roomId: string; count: number }>(),
+        .addGroupBy('t.deskId')
+        .getRawMany<{ roomId: string; deskId: string | null; count: number }>(),
       this.manager
         .createQueryBuilder(Ticket, 't')
         .select('DISTINCT t.officeId', 'officeId')
@@ -164,6 +177,7 @@ export class DesksService {
           since: new Date(now - DESK_ACTIVITY_MS),
         })
         .getRawMany<{ officeId: string }>(),
+      functionsByDesk(this.manager, businessId),
     ]);
     const active = new Set(recent.map((r) => r.officeId));
     const inUse = (id: string) =>
@@ -186,11 +200,12 @@ export class DesksService {
     );
     for (const d of desks) {
       const entry = result.get(d.roomId!) ?? emptyRoom();
-      if (d.isActive && inUse(d.id)) entry.desksInUse += 1;
+      const used = d.isActive && inUse(d.id);
+      if (used) entry.desksInUse += 1;
       entry.desks.push({
         id: d.id,
         name: d.name,
-        number: d.number ?? 0,
+        number: effectiveNumber(d) ?? 0,
         isActive: d.isActive,
         busyBy: busy.get(d.id) ?? null,
         assignedTo: d.assignedUserId
@@ -199,12 +214,17 @@ export class DesksService {
               name: names.get(d.assignedUserId) ?? '',
             }
           : null,
+        functions: functions.get(d.id) ?? [],
+        waiting: waiting
+          .filter((w) => w.deskId === d.id)
+          .reduce((sum, w) => sum + Number(w.count), 0),
+        inUse: used,
       });
       result.set(d.roomId!, entry);
     }
     for (const w of waiting) {
       const entry = result.get(w.roomId) ?? emptyRoom();
-      entry.waiting = Number(w.count);
+      entry.waiting += Number(w.count);
       result.set(w.roomId, entry);
     }
     return result;
@@ -242,6 +262,8 @@ export class DesksService {
         if (left) rooms.add(left);
         await m.save(created);
       }
+      if (dto.functionIds)
+        await setDeskFunctions(m, businessId, created.id, dto.functionIds);
       return created;
     });
     await this.changed(businessId, [...rooms]);
@@ -250,6 +272,7 @@ export class DesksService {
       salaId: room.id,
       numero: dto.number,
       ...(dto.userId ? { personaId: dto.userId } : {}),
+      ...(dto.functionIds?.length ? { funciones: dto.functionIds.length } : {}),
     });
     return room.id;
   }
@@ -272,6 +295,7 @@ export class DesksService {
         if (await this.busy(m, desk.id))
           throw new ConflictException(DESK_BUSY_NOW);
         await this.ensureNotLastWithPeople(m, desk, today);
+        await this.release(m, desk, today);
         desk.roomId = (await this.roomOf(businessId, dto.roomId)).id;
         rooms.add(desk.roomId);
         // SPEC-44: su persona se muda con ella.
@@ -308,6 +332,7 @@ export class DesksService {
         if (await this.busy(m, desk.id))
           throw new ConflictException(DESK_BUSY_NOW);
         await this.ensureNotLastWithPeople(m, desk, today);
+        await this.release(m, desk, today);
         desk.isActive = false;
       } else if (dto.isActive === true && !desk.isActive) {
         await this.ensureNumberFree(
@@ -328,6 +353,8 @@ export class DesksService {
         const left = await this.assign(m, desk, person, today);
         if (left) rooms.add(left);
       }
+      if (dto.functionIds)
+        await setDeskFunctions(m, businessId, desk.id, dto.functionIds);
       delete desk.room;
       delete desk.service;
       return m.save(desk);
@@ -340,6 +367,7 @@ export class DesksService {
       ...(before.assignedUserId !== desk.assignedUserId
         ? { personaId: desk.assignedUserId }
         : {}),
+      ...(dto.functionIds ? { funciones: dto.functionIds.length } : {}),
     });
     return desk.roomId!;
   }
@@ -354,6 +382,7 @@ export class DesksService {
       if (await this.busy(m, desk.id))
         throw new ConflictException(DESK_BUSY_NOW);
       await this.ensureNotLastWithPeople(m, desk, today);
+      await this.release(m, desk, today);
       if (desk.assignedUserId)
         await m.update(User, { id: desk.assignedUserId }, { roomId: null });
       if (await m.existsBy(Ticket, { officeId: desk.id })) {
@@ -418,16 +447,6 @@ export class DesksService {
     const left = await this.assign(m, desk, deskId ? userId : null, today);
     await m.save(desk);
     return [...new Set([desk.roomId!, ...(left ? [left] : [])])];
-  }
-
-  /** Regla para borrar una sala: con ventanillas activas, no. */
-  hasActiveDesks(roomId: string, m: EntityManager = this.manager) {
-    // SPEC-38: los consultorios normales también tienen sala; no cuentan.
-    return m.existsBy(Office, {
-      roomId,
-      isActive: true,
-      service: { isAdmissions: true },
-    });
   }
 
   /** Una ventanilla de este negocio (de una sala y del servicio Admisiones). */
@@ -656,6 +675,23 @@ export class DesksService {
     if (waiting > 0) throw new ConflictException(lastDeskWithPeople(waiting));
   }
 
+  /**
+   * SPEC-63, regla 5: quienes esperaban esa ventanilla quedan en la sala, para
+   * cualquiera de las otras. Con el candado de la sala: nadie se registra en
+   * ella mientras tanto.
+   */
+  private async release(m: EntityManager, desk: Office, today: string) {
+    if (!desk.roomId) return;
+    await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+      `admissions:room:${desk.roomId}`,
+    ]);
+    await m.update(
+      Ticket,
+      { deskId: desk.id, date: today, status: TicketStatus.WAITING },
+      { deskId: null },
+    );
+  }
+
   /** Si hoy tiene a alguien llamado. */
   private async busy(m: EntityManager, officeId: string) {
     return m.existsBy(Ticket, {
@@ -694,23 +730,15 @@ export class DesksService {
     ]);
   }
 
-  /** Los TV de esas salas repintan; la cartelera y las pantallas, también. */
+  /** Los TV que muestran esas ventanillas repintan; la cartelera, también. */
   async changed(businessId: string, roomIds: string[]) {
-    const screens = await this.manager.find(Screen, {
-      where: { businessId, roomId: In(roomIds) },
-      select: { id: true },
-    });
+    const screenIds = await screensShowing(this.manager, roomIds);
     this.realtime.publish(
       businessId,
       { type: 'board.changed' },
       { type: 'admissions.changed', roomIds },
-      ...(screens.length
-        ? [
-            {
-              type: 'screen.changed' as const,
-              screenIds: screens.map((s) => s.id),
-            },
-          ]
+      ...(screenIds.length
+        ? [{ type: 'screen.changed' as const, screenIds }]
         : []),
     );
   }

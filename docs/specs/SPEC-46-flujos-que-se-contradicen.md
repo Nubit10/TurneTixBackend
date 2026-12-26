@@ -1,5 +1,7 @@
 # SPEC-46 — Flujos que se contradicen o se saltan una regla
 
+> Cambiada por la SPEC-61 (2026-12-25): `officeIds` de un televisor sí acepta ventanillas.
+
 Estado: verificada (2026-12-22, v1). Aprobada por el dueño por escrito ese día
 ("esas cosas debemos corregirlas, tanto en el backEnd como en el frontEnd").
 Alcance: consultorios, servicios, profesionales, ventanillas, usuarios y

@@ -4,8 +4,12 @@
  */
 import { createHash } from 'node:crypto';
 
-/** Las subcarpetas de cada negocio (decisión del dueño, 2026-12-09). */
-export const MEDIA_FOLDERS = { images: 'imagenes', videos: 'videos' } as const;
+/** Las subcarpetas de cada negocio (decisión del dueño, 2026-12-09; `logo`, 2026-12-25). */
+export const MEDIA_FOLDERS = {
+  images: 'imagenes',
+  videos: 'videos',
+  logo: 'logo',
+} as const;
 export type MediaKind = keyof typeof MEDIA_FOLDERS;
 
 /** Lo que Cloudinary no admite en una carpeta, o que la partiría en dos. */

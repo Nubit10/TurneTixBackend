@@ -63,9 +63,14 @@ import {
   ADMISSION_NOT_FOUND,
   ALREADY_CALLED,
   CHOOSE_ADMISSION,
+  CHOOSE_DESK,
   DESK_INACTIVE,
+  DESK_JUST_CHANGED,
+  DESK_OF_ANOTHER_ROOM,
   deskBusyBy,
   deskOfOther,
+  deskPositions,
+  FOR_ANOTHER_DESK,
   FREE_ORDER_ONLY,
   impliedRoom,
   MINE_LIMIT,
@@ -84,6 +89,7 @@ import {
   waitingMinutes,
   yourDeskIs,
 } from './helpers/admission-rules';
+import { functionsByDesk } from './helpers/desk-functions';
 import { NEEDS_REGISTER, requireReferable } from './helpers/referral-rules';
 import { type Day, type Referral, ReferralsService } from './referrals.service';
 
@@ -103,8 +109,11 @@ export interface AdmissionTicket {
   lastName: string;
   name: string;
   status: TicketStatus;
-  room: { id: string; name: string; floor: string | null } | null;
+  room: { id: string; name: string; floor: number } | null;
+  /** Desde dónde la llamaron. */
   desk: { id: string; name: string; number: number } | null;
+  /** SPEC-63: la ventanilla a la que va; null = cualquiera de su sala. */
+  assignedDesk: { id: string; name: string; number: number } | null;
   arrivedAt: string;
   waitingMinutes: number;
   position: number | null;
@@ -122,7 +131,8 @@ export interface AdmissionTicket {
  * con nombre y apellido en una sala; la admisionista la llama desde una
  * ventanilla de esa sala, el televisor de la sala dice su nombre y ella la
  * envía a la fila de un médico (SPEC-41). Los llamados siguen las reglas de
- * SPEC-28: candado de la ventanilla y luego el de la fila de la sala.
+ * SPEC-28: candado de la ventanilla y luego el de la fila de la sala. SPEC-63:
+ * cada persona va a una ventanilla, y solo esa la llama.
  */
 @Injectable()
 export class AdmissionsService {
@@ -167,6 +177,18 @@ export class AdmissionsService {
         byRoom.get(r.id)?.desks.filter((d) => d.isActive).length ?? 0,
       desksInUse: byRoom.get(r.id)?.desksInUse ?? 0,
       mine: r.id === user.roomId,
+      // SPEC-63: a cuál va la persona, y lo que hace cada una.
+      desks: (byRoom.get(r.id)?.desks ?? [])
+        .filter((d) => d.isActive)
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          number: d.number,
+          functions: d.functions,
+          waiting: d.waiting,
+          inUse: d.inUse,
+          assignedTo: d.assignedTo,
+        })),
     }));
     const suggested = suggestedRoom(modules, user.roomId);
     return modules.map((r) => ({ ...r, suggested: r.id === suggested }));
@@ -181,14 +203,15 @@ export class AdmissionsService {
     const where = await this.where(user);
     const { firstName, lastName } = cleanNames(dto.firstName, dto.lastName);
     const fullName = `${firstName} ${lastName}`;
-    const { room, service } = await this.roomToRegister(
+    const { room, service, deskId } = await this.deskToRegister(
       where,
-      dto.roomId ?? (await this.impliedRoom(user, where)),
+      dto,
       user,
     );
 
     const ticket = await this.transaction(async (m) => {
       await this.lock(m, `admissions:room:${room.id}`);
+      await this.requireDeskThere(m, deskId, room.id);
       if (!dto.confirmDuplicate)
         await this.requireNotWaiting(m, where, room.id, fullName);
       return this.tickets.createWalkIn(m, {
@@ -199,6 +222,7 @@ export class AdmissionsService {
           patientName: fullName,
           patientFirstName: firstName,
           roomId: room.id,
+          deskId,
           registeredBy: user.id,
         },
       });
@@ -207,6 +231,7 @@ export class AdmissionsService {
     await this.record(EVENTS.ADMISION_REGISTRADA, user, ip, ticket, {
       ticketId: ticket.id,
       salaId: room.id,
+      ventanillaId: deskId,
       ...(dto.confirmDuplicate ? { repetidoConfirmado: true } : {}),
     });
     this.changed(where.businessId, [room.id], service.id);
@@ -232,7 +257,7 @@ export class AdmissionsService {
     return this.present(mine, where);
   }
 
-  /** `PATCH /admissions/tickets/:id`: nombre y/o sala, mientras espera (regla 11). */
+  /** `PATCH /admissions/tickets/:id`: nombre, ventanilla y/o sala, mientras espera (regla 11). */
   async edit(
     user: AuthenticatedUser,
     id: string,
@@ -248,22 +273,30 @@ export class AdmissionsService {
     );
     const rooms = new Set([before.roomId!]);
     let roomId = before.roomId!;
-    if (dto.roomId !== undefined && dto.roomId !== before.roomId) {
-      roomId = (await this.roomToRegister(where, dto.roomId, user)).room.id;
+    let deskId = before.deskId;
+    const moves =
+      (dto.deskId !== undefined && dto.deskId !== before.deskId) ||
+      (dto.roomId !== undefined && dto.roomId !== before.roomId);
+    if (moves) {
+      const to = await this.deskToRegister(where, dto, user);
+      roomId = to.room.id;
+      deskId = to.deskId;
       rooms.add(roomId);
     }
     const ticket = await this.transaction(async (m) => {
       // Las dos filas, en orden fijo (sin abrazos).
       for (const r of [...rooms].sort())
         await this.lock(m, `admissions:room:${r}`);
+      if (moves) await this.requireDeskThere(m, deskId!, roomId);
       const changed = await m
         .createQueryBuilder()
         .update(Ticket)
-        // Cambiar de sala conserva `arrivedAt`: su lugar en la fila.
+        // Cambiar de sala o de ventanilla conserva `arrivedAt`: su lugar.
         .set({
           patientName: `${firstName} ${lastName}`,
           patientFirstName: firstName,
           roomId,
+          ...(moves ? { deskId } : {}),
         })
         .where('id = :id', { id })
         .andWhere('status = :waiting', { waiting: TicketStatus.WAITING })
@@ -275,6 +308,9 @@ export class AdmissionsService {
       ticketId: ticket.id,
       ...(rooms.size > 1
         ? { salaAntes: before.roomId, salaAhora: roomId }
+        : {}),
+      ...(moves
+        ? { ventanillaAntes: before.deskId, ventanillaAhora: deskId }
         : {}),
       ...(before.patientName !== ticket.patientName
         ? { nombreCambiado: true }
@@ -352,6 +388,8 @@ export class AdmissionsService {
           mine: d.busyBy?.userId === user.id,
           assignedTo: d.assignedTo,
           assigned: d.assignedTo?.userId === user.id,
+          functions: d.functions,
+          waiting: d.waiting,
         })),
       };
     });
@@ -372,8 +410,8 @@ export class AdmissionsService {
       calledBy: user.id,
       status: TicketStatus.ATTENDED,
     };
-    const [queue, open, attendedToday, recent] = await Promise.all([
-      this.queueOf(this.manager, where, desk.serviceId!, room.id),
+    const [queue, open, attendedToday, recent, functions] = await Promise.all([
+      this.queueOf(this.manager, where, desk),
       this.openOf(this.manager, where, desk.id, user.id),
       this.manager.count(Ticket, { where: attended }),
       this.manager.find(Ticket, {
@@ -381,6 +419,7 @@ export class AdmissionsService {
         order: { closedAt: { direction: 'DESC', nulls: 'LAST' } },
         take: RECENT_LIMIT,
       }),
+      functionsByDesk(this.manager, where.businessId),
     ]);
     const presented = await this.present(
       [...(open ? [open] : []), ...queue],
@@ -393,6 +432,7 @@ export class AdmissionsService {
         name: desk.name,
         number: desk.number ?? 0,
         assigned: desk.assignedUserId === user.id,
+        functions: functions.get(desk.id) ?? [],
       },
       open: open ? presented[0] : null,
       waiting: open ? presented.slice(1) : presented,
@@ -632,6 +672,7 @@ export class AdmissionsService {
           patientName: fullName,
           patientFirstName: firstName,
           roomId,
+          deskId: desk.id,
           registeredBy: user.id,
         },
       });
@@ -703,10 +744,11 @@ export class AdmissionsService {
     const same = await this.sameInRoom(m, where, roomId, fullName);
     if (!same) return;
     const [ticket] = await this.present([same], where);
+    const place = ticket.assignedDesk ?? ticket.room;
     throw new ConflictException({
       statusCode: HttpStatus.CONFLICT,
       code: 'already_waiting',
-      message: `${same.patientName} ya está en la fila de ${ticket.room?.name ?? 'admisiones'}. ¿Registrarla otra vez?`,
+      message: `${same.patientName} ya está en la fila de ${place?.name ?? 'admisiones'}. ¿Registrarla otra vez?`,
       ticket,
     });
   }
@@ -736,7 +778,7 @@ export class AdmissionsService {
           openTicket: (await this.present([open], where))[0],
         });
 
-      const queue = await this.queueOf(m, where, serviceId, roomId);
+      const queue = await this.queueOf(m, where, desk);
       let candidate = queue[0];
       if (ticketId) {
         const chosen = queue.find((t) => t.id === ticketId);
@@ -751,6 +793,12 @@ export class AdmissionsService {
             throw new BadRequestException(
               'Esa persona está en la fila de otra sala.',
             );
+          if (
+            exists.status === TicketStatus.WAITING &&
+            exists.deskId &&
+            exists.deskId !== desk.id
+          )
+            throw new BadRequestException(FOR_ANOTHER_DESK);
           throw new ConflictException(ALREADY_CALLED);
         }
         // D8: sin la llave, solo la primera de la fila.
@@ -868,6 +916,52 @@ export class AdmissionsService {
     return { room, service };
   }
 
+  /**
+   * SPEC-63, regla 1: la ventanilla a la que va. Sin decir cuál, solo si la
+   * sala (la dicha, la de la cuenta o la única) tiene una sola activa.
+   */
+  private async deskToRegister(
+    where: Where,
+    to: { deskId?: string; roomId?: string },
+    user: AuthenticatedUser,
+  ): Promise<{ room: Room; service: Service; deskId: string }> {
+    if (to.deskId) {
+      const desk = await this.desks.deskOf(where.businessId, to.deskId);
+      if (to.roomId && to.roomId !== desk.roomId)
+        throw new BadRequestException(DESK_OF_ANOTHER_ROOM);
+      const there = await this.roomToRegister(where, desk.roomId!, user);
+      if (!desk.isActive) throw new BadRequestException(DESK_INACTIVE);
+      return { ...there, deskId: desk.id };
+    }
+    const there = await this.roomToRegister(
+      where,
+      to.roomId ?? (await this.impliedRoom(user, where)),
+      user,
+    );
+    const active = await this.manager.find(Office, {
+      where: {
+        businessId: where.businessId,
+        serviceId: there.service.id,
+        roomId: there.room.id,
+        isActive: true,
+      },
+      select: { id: true },
+      take: 2,
+    });
+    if (active.length !== 1) throw new BadRequestException(CHOOSE_DESK);
+    return { ...there, deskId: active[0].id };
+  }
+
+  /** Con el candado de la sala: nadie la movió ni la apagó entretanto. */
+  private async requireDeskThere(
+    m: EntityManager,
+    deskId: string,
+    roomId: string,
+  ) {
+    if (!(await m.existsBy(Office, { id: deskId, roomId, isActive: true })))
+      throw new ConflictException(DESK_JUST_CHANGED);
+  }
+
   /** Regla 9: la misma persona ya esperando (o llamada) hoy en esa sala. */
   private async sameInRoom(
     m: EntityManager,
@@ -954,21 +1048,23 @@ export class AdmissionsService {
     return desk;
   }
 
-  /** Regla 12: la fila de la sala, por orden de llegada. */
-  private async queueOf(
-    m: EntityManager,
-    where: Where,
-    serviceId: string,
-    roomId: string,
-  ) {
+  /**
+   * La fila de una ventanilla (SPEC-63, regla 2), por orden de llegada: quienes
+   * van a ella y los de su sala que no tienen ventanilla.
+   */
+  private async queueOf(m: EntityManager, where: Where, desk: Office) {
+    const inRoom = {
+      businessId: where.businessId,
+      date: where.today,
+      serviceId: desk.serviceId!,
+      roomId: desk.roomId!,
+      status: TicketStatus.WAITING,
+    };
     const waiting = await m.find(Ticket, {
-      where: {
-        businessId: where.businessId,
-        date: where.today,
-        serviceId,
-        roomId,
-        status: TicketStatus.WAITING,
-      },
+      where: [
+        { ...inRoom, deskId: desk.id },
+        { ...inRoom, deskId: IsNull() },
+      ],
     });
     return waiting.sort(ticketOrder);
   }
@@ -1026,7 +1122,11 @@ export class AdmissionsService {
       ...new Set(tickets.flatMap((t) => (t.roomId ? [t.roomId] : []))),
     ];
     const officeIds = [
-      ...new Set(tickets.flatMap((t) => (t.officeId ? [t.officeId] : []))),
+      ...new Set(
+        tickets
+          .flatMap((t) => [t.officeId, t.deskId])
+          .filter((id): id is string => !!id),
+      ),
     ];
     const userIds = [
       ...new Set(
@@ -1071,12 +1171,13 @@ export class AdmissionsService {
     const roomOf = new Map(rooms.map((r) => [r.id, r]));
     const officeOf = new Map(offices.map((o) => [o.id, o]));
     const userOf = new Map(users.map((u) => [u.id, u]));
-    const positions = new Map<string, number>();
-    const byRoom = new Map<string, Ticket[]>();
-    for (const t of waiting)
-      byRoom.set(t.roomId!, [...(byRoom.get(t.roomId!) ?? []), t]);
-    for (const list of byRoom.values())
-      list.sort(ticketOrder).forEach((t, i) => positions.set(t.id, i + 1));
+    const positions = deskPositions(waiting.sort(ticketOrder));
+    const deskRef = (id: string | null) => {
+      const office = id ? officeOf.get(id) : undefined;
+      return office
+        ? { id: office.id, name: office.name, number: office.number ?? 0 }
+        : null;
+    };
     const now = new Date();
 
     return tickets.map((t) => {
@@ -1085,7 +1186,6 @@ export class AdmissionsService {
         t.patientFirstName,
       );
       const room = t.roomId ? roomOf.get(t.roomId) : undefined;
-      const desk = t.officeId ? officeOf.get(t.officeId) : undefined;
       const registrar = t.registeredBy ? userOf.get(t.registeredBy) : undefined;
       const caller = t.calledBy ? userOf.get(t.calledBy) : undefined;
       return {
@@ -1096,9 +1196,8 @@ export class AdmissionsService {
         name: t.patientName ?? '',
         status: t.status,
         room: room ? { id: room.id, name: room.name, floor: room.floor } : null,
-        desk: desk
-          ? { id: desk.id, name: desk.name, number: desk.number ?? 0 }
-          : null,
+        desk: deskRef(t.officeId),
+        assignedDesk: deskRef(t.deskId),
         arrivedAt: t.arrivedAt.toISOString(),
         waitingMinutes: waitingMinutes(
           t.arrivedAt,

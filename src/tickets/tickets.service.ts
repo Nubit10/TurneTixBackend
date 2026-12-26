@@ -163,12 +163,13 @@ export class TicketsService {
       service: Service;
       /**
        * La persona, siempre (SPEC-42), y quién lo registró. SPEC-36: el turno
-       * de admisión lleva además su sala.
+       * de admisión lleva además su sala y su ventanilla (SPEC-63).
        */
       person: Pick<
         Ticket,
         'patientName' | 'patientFirstName' | 'roomId' | 'registeredBy'
-      >;
+      > &
+        Partial<Pick<Ticket, 'deskId'>>;
     },
   ): Promise<Ticket> {
     const { businessId, date, service } = input;
@@ -369,7 +370,10 @@ export class TicketsService {
       officeId = temporary?.officeId ?? professional.officeId;
     }
     const office = officeId
-      ? await this.manager.findOneBy(Office, { id: officeId, businessId })
+      ? await this.manager.findOne(Office, {
+          where: { id: officeId, businessId },
+          relations: { room: true },
+        })
       : null;
     const queue =
       ticket.status !== TicketStatus.WAITING
@@ -389,6 +393,9 @@ export class TicketsService {
       officeId: office?.id ?? null,
       office: place?.name ?? null,
       officeNumber: place?.number ?? null,
+      // SPEC-62: a qué sala de espera va, y en qué piso.
+      room: office?.room?.name ?? null,
+      floor: office?.room?.floor ?? null,
       appointmentTime: shown.appointmentTime,
       patientName: ticket.patientName,
       ticketStatus: ticket.status,
