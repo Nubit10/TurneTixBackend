@@ -32,4 +32,6 @@ actualiza a la vez (su SPEC-80).
       alta de un cliente, sus cuentas y las cuatro voces.
 - [x] Base local migrada, con copia previa.
 - [x] `deploy/`: servicio, actualización y copias de seguridad.
+- [x] `deploy/superadmin.sh` (pedido del dueño): crea o cambia usuario, clave y nombre del super administrador, y cierra sus
+      sesiones. Probado contra una base de ensayo y la API en `STAGE=prod`.
 - [ ] Correr la guía completa en la VPS.

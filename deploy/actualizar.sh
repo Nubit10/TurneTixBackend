@@ -14,7 +14,7 @@ ENTORNO="$APP/.env"
 
 [ "$(id -u)" -eq 0 ] || { echo "Ejecute como root (o con sudo)."; exit 1; }
 
-como_turnos() { sudo -H -u turnos bash -c "cd '$APP' && $*"; }
+como_turnos() { sudo -H -u turnos bash -c "export PATH=/opt/node24/bin:\$PATH; cd '$APP' && $*"; }
 valor() { sed -n "s/^$1=//p" "$ENTORNO" | tail -n 1 | tr -d "\"'\r"; }
 
 echo "==> Código"

@@ -12,7 +12,10 @@ User=turnos
 Group=turnos
 WorkingDirectory=/srv/turnos-api
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/node dist/main
+Environment=TZ=America/Bogota
+# Si la VPS tiene otro Node para otro sistema, el de Turnetix va en /opt/node24.
+Environment=PATH=/opt/node24/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node dist/main
 Restart=always
 RestartSec=5
 # Cada televisor, consultorio y panel abierto es una conexión.
