@@ -173,7 +173,8 @@ La base local y el 3010 ya están en esa versión.
 exista, antes de arrancarla: parar la API, `pg_dump` y `scripts/sql/spec66-sin-cobro-de-publicidad.sql`, después del de
 la SPEC-65. **Una base nueva** se crea con `scripts/sql/esquema-inicial.sql`, que se vuelve a sacar al cambiar una
 entidad. Para la VPS: `deploy/` y, en el Frontend,
-`docs/vps-demo-cliqcut.md` (la primera, `demo.cliqcut.com`, junto a CliqCut) o `docs/despliegue.md` (una vacía).
+`docs/vps-demo-cliqcut.md` (`demo.cliqcut.com`). **En esa VPS ya corren el turnero de un solo cliente (PM2 `turnos`, nginx
+`turnos`), Grafana y CliqCut: no se tocan.** Lo nuestro se llama siempre `turnetix…` y va en PM2.
 `deploy/superadmin.sh` pone las credenciales del super administrador.
 **SPEC-52 a 66 están en GitHub** (`main`), con la SPEC-24 v3 y la SPEC-44 v2, desde el 2026-12-26, a pedido del dueño.
 La API del 3010 y la base local ya están en esa versión. Lo de

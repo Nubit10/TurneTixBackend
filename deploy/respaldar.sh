@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Copia de la base y de los archivos del soporte. Como root:
-#   bash /srv/turnos-api/deploy/respaldar.sh
+#   bash deploy/respaldar.sh
 #
 # Deja las de los últimos 14 días en /var/backups/turnetix. Están en la misma VPS:
 # hay que llevarse una afuera cada cierto tiempo (docs/despliegue.md del Frontend).
 set -euo pipefail
 umask 077
 
-ENTORNO=/srv/turnos-api/.env
+ENTORNO="$(dirname "$(readlink -f "$0")")/../.env"
 DESTINO=/var/backups/turnetix
 DIAS=14
 

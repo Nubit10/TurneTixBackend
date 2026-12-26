@@ -2,9 +2,11 @@
 # Pone las credenciales del super administrador. Sirve para crearlo la primera vez y
 # para cambiarlas cuando se quiera: cada vez que se ejecuta, quedan las de aquí abajo.
 #
-# Se copia fuera del código, para que la contraseña no llegue nunca a GitHub:
-#   cp /srv/turnos-api/deploy/superadmin.sh /root/superadmin.sh && chmod 700 /root/superadmin.sh
-#   nano /root/superadmin.sh        (cambiar las tres líneas)
+# Se copia fuera del código, para que la contraseña no llegue nunca a GitHub. Desde la
+# carpeta del Backend:
+#   sed "s|^BACKEND=.*|BACKEND='$PWD'|" deploy/superadmin.sh > /root/superadmin.sh
+#   chmod 700 /root/superadmin.sh
+#   nano /root/superadmin.sh        (cambiar USUARIO, CLAVE y NOMBRE)
 #   bash /root/superadmin.sh
 #
 # Las sesiones que estaban abiertas con las credenciales anteriores se cierran. No se
@@ -17,8 +19,11 @@ CLAVE='CAMBIAR-ESTA-CLAVE'
 NOMBRE='Super administrador'
 # --------------------------------------------------------------------
 
+# La carpeta del Backend.
+BACKEND='/srv/turnetix-api'
+
 set -euo pipefail
-APP=${TURNOS_API_DIR:-/srv/turnos-api}
+APP=$BACKEND
 
 [ "$CLAVE" != 'CAMBIAR-ESTA-CLAVE' ] || { echo "Primero cambie CLAVE en este archivo: $0"; exit 1; }
 [ -f "$APP/.env" ] || { echo "No existe $APP/.env"; exit 1; }
@@ -28,13 +33,7 @@ export PATH="/opt/node24/bin:$PATH"
 export SA_USUARIO="$USUARIO" SA_CLAVE="$CLAVE" SA_NOMBRE="$NOMBRE"
 cd "$APP"
 
-# Con el usuario del servicio, no con root. En un equipo sin él, con quien lo corra.
-CORRER=(node)
-if [ "$(id -u)" -eq 0 ] && id turnos >/dev/null 2>&1; then
-  CORRER=(sudo -H -u turnos --preserve-env=SA_USUARIO,SA_CLAVE,SA_NOMBRE "$(command -v node)")
-fi
-
-"${CORRER[@]}" - <<'FIN'
+node - <<'FIN'
 process.loadEnvFile('.env');
 const { Client } = require('pg');
 // Lo mismo que usa la API: así una clave puesta aquí entra igual que cualquier otra.
