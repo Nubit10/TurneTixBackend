@@ -71,6 +71,9 @@ const SAVE_RULES: Readonly<Record<string, (detail: Detail) => boolean>> = {
   [EVENTS.INTEGRACION_LLAVE_ROTADA]: ALWAYS,
   [EVENTS.INTEGRACION_SECRETO_ROTADO]: ALWAYS,
   [EVENTS.INTEGRACION_WEBHOOK_APAGADO]: ALWAYS,
+  // SPEC-65: quien lleva varias sedes entró a ésta, y quién se la dio o quitó.
+  [EVENTS.SEDE_ABIERTA]: ALWAYS,
+  [EVENTS.USUARIO_ACTUALIZADO]: (detail) => detail?.sede !== undefined,
 };
 
 /** Solo éxitos: un intento fallido no cambió nada que haya que explicar. */

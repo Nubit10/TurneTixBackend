@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsIn,
   IsOptional,
@@ -10,26 +14,44 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { BUSINESS_ROLES, UserRole } from '../../auth/interfaces/user-role';
-import type { BusinessRole } from '../../auth/interfaces/user-role';
+import { CLIENT_ROLES, UserRole } from '../../auth/interfaces/user-role';
+import type { ClientRole } from '../../auth/interfaces/user-role';
 import { BusinessAdminDto } from '../../businesses/dto/create-business.dto';
 import { PaginationDto } from '../../common/dtos/pagination.dto';
 
 export class CreatePlatformUserDto extends BusinessAdminDto {
-  @ApiProperty({ description: 'La sede a la que pertenece.' })
+  @ApiProperty({
+    description:
+      'La sede a la que pertenece. Para un dueño, cualquiera de su institución.',
+  })
   @IsUUID('all', { message: 'Elige la sede de la cuenta.' })
   siteId: string;
 
-  @ApiProperty({ enum: BUSINESS_ROLES })
-  @IsIn(BUSINESS_ROLES, { message: 'El rol no es válido.' })
-  role: BusinessRole;
+  @ApiProperty({ enum: CLIENT_ROLES })
+  @IsIn(CLIENT_ROLES, { message: 'El rol no es válido.' })
+  role: ClientRole;
 
   @ApiPropertyOptional({
-    description: 'Dueño de la institución: entra a todas las sedes.',
+    description: 'Un administrador de todas las sedes, también las futuras.',
   })
   @IsOptional()
-  @IsBoolean({ message: 'Indica si es el dueño de la institución.' })
-  isOwner?: boolean;
+  @IsBoolean({ message: 'Indica si administra todas las sedes.' })
+  allSites?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'O la lista completa de las que administra.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Las sedes que administra deben ser una lista.' })
+  @ArrayMinSize(1, { message: 'Elige al menos una sede.' })
+  @ArrayMaxSize(100, { message: 'Hasta 100 sedes por administrador.' })
+  @ArrayUnique({ message: 'Hay una sede repetida.' })
+  @IsUUID('all', {
+    each: true,
+    message: 'Una de las sedes elegidas no es válida.',
+  })
+  siteIds?: string[];
 }
 
 export class UpdatePlatformUserDto {
@@ -63,10 +85,27 @@ export class UpdatePlatformUserDto {
   @IsBoolean({ message: 'El estado debe ser verdadero o falso.' })
   isActive?: boolean;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Un administrador de todas las sedes, también las futuras.',
+  })
   @IsOptional()
-  @IsBoolean({ message: 'Indica si es el dueño de la institución.' })
-  isOwner?: boolean;
+  @IsBoolean({ message: 'Indica si administra todas las sedes.' })
+  allSites?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'O la lista completa de las que administra.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Las sedes que administra deben ser una lista.' })
+  @ArrayMinSize(1, { message: 'Elige al menos una sede.' })
+  @ArrayMaxSize(100, { message: 'Hasta 100 sedes por administrador.' })
+  @ArrayUnique({ message: 'Hay una sede repetida.' })
+  @IsUUID('all', {
+    each: true,
+    message: 'Una de las sedes elegidas no es válida.',
+  })
+  siteIds?: string[];
 }
 
 /** `in`: entró en los últimos 30 días; `out`: no. `off`: apagada. */
@@ -84,16 +123,18 @@ export class ListPlatformUsersDto extends PaginationDto {
   @IsUUID('all', { message: 'El cliente elegido no es válido.' })
   clientId?: string;
 
-  @ApiPropertyOptional({ enum: BUSINESS_ROLES })
+  @ApiPropertyOptional({ enum: CLIENT_ROLES })
   @IsOptional()
-  @IsIn(BUSINESS_ROLES, { message: 'El rol no es válido.' })
+  @IsIn(CLIENT_ROLES, { message: 'El rol no es válido.' })
   role?: UserRole;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Solo administradores de varias sedes o de todas.',
+  })
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean({ message: 'Ese filtro no es válido.' })
-  owners?: boolean;
+  severalSites?: boolean;
 
   @ApiPropertyOptional({ enum: USER_STATES })
   @IsOptional()

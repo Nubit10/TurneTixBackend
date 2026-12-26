@@ -7,7 +7,10 @@ import {
 import {
   accountState,
   addMonths,
+  anchorDayOf,
   expiryNoticeFor,
+  includedScreensOf,
+  isTrial,
   quoteOf,
   timingOf,
 } from './billing';
@@ -25,49 +28,58 @@ const GRACE = { privateGraceDays: 15, publicGraceDays: 60 };
 
 const quote = (
   plan: typeof ESSENTIAL,
-  screens: number[],
+  extraScreens: number[],
   period = BillingPeriod.MONTHLY,
-  more: { hasAds?: boolean; agreedMonthlyPrice?: number | null } = {},
+  more: { agreedMonthlyPrice?: number | null } = {},
 ) =>
   quoteOf(
     plan,
-    { screens, period, hasAds: false, agreedMonthlyPrice: null, ...more },
+    {
+      extraScreens,
+      period,
+      agreedMonthlyPrice: null,
+      ...more,
+    },
     DISCOUNTS,
   );
 
 describe('el precio (SPEC-56, regla 1)', () => {
-  it('el plan trae un televisor; los demás suman', () => {
-    expect(quote(ESSENTIAL, [1]).total).toBe(400_000);
-    expect(quote(ESSENTIAL, [3]).total).toBe(500_000);
-    expect(quote(INTEGRATED, [1]).total).toBe(600_000);
-    expect(quote(INTEGRATED, [4]).total).toBe(750_000);
+  it('los televisores del plan no suman; solo los adicionales', () => {
+    expect(quote(ESSENTIAL, [0]).total).toBe(400_000);
+    expect(quote(ESSENTIAL, [1]).total).toBe(450_000);
+    expect(quote(INTEGRATED, [0]).total).toBe(600_000);
+    expect(quote(INTEGRATED, [3]).total).toBe(750_000);
   });
 
   it('la primera sede paga el plan y las demás su valor de sede', () => {
-    const two = quote(ESSENTIAL, [3, 2]);
-    expect(two.monthly).toBe(750_000);
-    expect(quote(ESSENTIAL, [3, 2], BillingPeriod.ANNUAL).total).toBe(
-      8_100_000,
+    expect(quote(ESSENTIAL, [0, 0]).monthly).toBe(650_000);
+    expect(quote(ESSENTIAL, [0, 1, 0]).monthly).toBe(950_000);
+    expect(quote(ESSENTIAL, [0, 1, 0], BillingPeriod.ANNUAL).total).toBe(
+      10_260_000,
     );
+  });
+
+  it('la principal trae los televisores del plan; cada sede más, los suyos', () => {
+    expect(includedScreensOf(ESSENTIAL, true)).toBe(3);
+    expect(includedScreensOf(ESSENTIAL, false)).toBe(2);
   });
 
   it('el mensual no tiene descuento; los otros, sobre todo el periodo', () => {
-    expect(quote(ESSENTIAL, [1]).discount).toBe(0);
-    expect(quote(ESSENTIAL, [1], BillingPeriod.QUARTERLY).total).toBe(
+    expect(quote(ESSENTIAL, [0]).discount).toBe(0);
+    expect(quote(ESSENTIAL, [0], BillingPeriod.QUARTERLY).total).toBe(
       1_164_000,
     );
-    expect(quote(ESSENTIAL, [1], BillingPeriod.SEMIANNUAL).total).toBe(
+    expect(quote(ESSENTIAL, [0], BillingPeriod.SEMIANNUAL).total).toBe(
       2_256_000,
     );
-    expect(quote(INTEGRATED, [1], BillingPeriod.ANNUAL).total).toBe(6_480_000);
+    expect(quote(INTEGRATED, [0], BillingPeriod.ANNUAL).total).toBe(6_480_000);
   });
 
   it('el precio acordado manda sobre el de lista', () => {
-    const agreed = quote(ESSENTIAL, [2], BillingPeriod.ANNUAL, {
+    const agreed = quote(ESSENTIAL, [1], BillingPeriod.ANNUAL, {
       agreedMonthlyPrice: 350_000,
-      hasAds: true,
     });
-    expect(agreed.listMonthly).toBe(510_000);
+    expect(agreed.listMonthly).toBe(450_000);
     expect(agreed.monthly).toBe(350_000);
     expect(agreed.total).toBe(3_780_000);
   });
@@ -89,6 +101,7 @@ describe('el estado de la cuenta (reglas 3 y 4)', () => {
     period: BillingPeriod.ANNUAL,
     kind: ClientKind.PRIVATE,
     expiresOn: '2027-03-31',
+    trialEndsOn: null as string | null,
     suspendedAt: null as Date | null,
   };
   const on = (today: string, more: Partial<typeof account> = {}) =>
@@ -142,6 +155,57 @@ describe('el estado de la cuenta (reglas 3 y 4)', () => {
       }
     }
     expect(sent).toEqual([30, 15, 5, 0]);
+  });
+});
+
+describe('el periodo gratuito (SPEC-64)', () => {
+  const trial = {
+    planId: 'p',
+    period: BillingPeriod.ANNUAL,
+    kind: ClientKind.PRIVATE,
+    startsOn: '2026-12-26',
+    expiresOn: '2027-01-10',
+    trialEndsOn: '2027-01-10',
+    suspendedAt: null as Date | null,
+  };
+  const on = (today: string, more: Partial<typeof trial> = {}) =>
+    accountState({ ...trial, ...more }, GRACE, today).status;
+
+  it('es gratis hasta el último día; después corre el plazo de siempre', () => {
+    expect(on('2026-12-26')).toBe(ClientStatus.TRIAL);
+    expect(on('2027-01-10')).toBe(ClientStatus.TRIAL);
+    expect(on('2027-01-11')).toBe(ClientStatus.OVERDUE);
+    expect(on('2027-01-25')).toBe(ClientStatus.OVERDUE);
+    expect(on('2027-01-26')).toBe(ClientStatus.RESTRICTED);
+  });
+
+  it('se acaba con el primer pago, aunque pague antes', () => {
+    const expiresOn = '2028-01-10';
+    expect(isTrial({ ...trial, expiresOn })).toBe(false);
+    expect(on('2026-12-28', { expiresOn })).toBe(ClientStatus.ACTIVE);
+  });
+
+  it('sin plan no hay periodo gratuito, y suspendido manda', () => {
+    expect(isTrial({ ...trial, planId: null as string | null })).toBe(false);
+    expect(on('2026-12-28', { suspendedAt: new Date() })).toBe(
+      ClientStatus.SUSPENDED,
+    );
+  });
+
+  it('el primer mes pagado es un mes desde que terminó lo gratis', () => {
+    expect(addMonths(trial.expiresOn, 1, anchorDayOf(trial))).toBe(
+      '2027-02-10',
+    );
+    expect(anchorDayOf({ ...trial, trialEndsOn: null })).toBe(26);
+    expect(anchorDayOf({ startsOn: null, trialEndsOn: null })).toBeUndefined();
+  });
+
+  it('avisa 5 días antes y el último, aunque después pague anual', () => {
+    const notice = (today: string) =>
+      expiryNoticeFor({ ...trial, lastExpiryNotice: null }, today)?.daysLeft;
+    expect(notice('2027-01-04')).toBeUndefined();
+    expect(notice('2027-01-05')).toBe(5);
+    expect(notice('2027-01-10')).toBe(0);
   });
 });
 

@@ -48,37 +48,27 @@ export class CreatePlanDto {
   extraScreenPrice: number;
 
   @ApiProperty({ example: 3 })
-  @IsInt({ message: 'El máximo de televisores debe ser un número entero.' })
-  @Min(1, { message: 'El plan debe tener al menos un televisor.' })
+  @IsInt({ message: 'Los televisores incluidos deben ser un número entero.' })
+  @Min(1, { message: 'El plan debe incluir al menos un televisor.' })
   @Max(100, { message: 'El máximo es de 100 televisores.' })
-  maxScreens: number;
+  includedScreens: number;
 
-  @ApiProperty({ example: 200000 })
+  @ApiProperty({ example: 250000 })
   @IsInt(PRICE)
   @Min(0, PRICE_MIN)
   @Max(MAX_PRICE, PRICE_MAX)
   extraSitePrice: number;
 
-  @ApiPropertyOptional({ example: 500000 })
-  @IsOptional()
-  @IsInt(PRICE)
-  @Min(0, PRICE_MIN)
-  @Max(MAX_PRICE, PRICE_MAX)
-  setupPrice?: number;
-
-  @ApiPropertyOptional({ example: 250000 })
-  @IsOptional()
-  @IsInt(PRICE)
-  @Min(0, PRICE_MIN)
-  @Max(MAX_PRICE, PRICE_MAX)
-  siteSetupPrice?: number;
-
-  @ApiPropertyOptional({ example: 60000, description: '0: incluida.' })
-  @IsOptional()
-  @IsInt(PRICE)
-  @Min(0, PRICE_MIN)
-  @Max(MAX_PRICE, PRICE_MAX)
-  adsPrice?: number;
+  @ApiProperty({
+    example: 2,
+    description: 'Los que trae cada sede adicional en su valor.',
+  })
+  @IsInt({
+    message: 'Los televisores de la sede adicional deben ser un número entero.',
+  })
+  @Min(1, { message: 'La sede adicional debe incluir al menos un televisor.' })
+  @Max(100, { message: 'El máximo es de 100 televisores.' })
+  siteIncludedScreens: number;
 
   @ApiPropertyOptional({ example: 300000 })
   @IsOptional()

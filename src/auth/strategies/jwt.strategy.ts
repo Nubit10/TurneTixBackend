@@ -4,7 +4,7 @@ import { PassportStrategy } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Repository } from 'typeorm';
-import { INACTIVE_SITE, siteOfOwner } from '../helpers/owner-site';
+import { INACTIVE_SITE, siteInReach } from '../helpers/site-reach';
 import { RevokedSession } from '../entities/revoked-session.entity';
 import { User } from '../entities/user.entity';
 import { SESSION_MAX_MS } from '../helpers/session-duration';
@@ -50,11 +50,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         'El usuario está inactivo, habla con un administrador.',
       );
 
-    // SPEC-56: el dueño de la institución puede estar en otra de sus sedes.
+    // SPEC-65: quien lleva varias sedes puede estar en otra de las suyas.
     if (payload.businessId !== user.businessId) {
-      const site = await siteOfOwner(
+      const site = await siteInReach(
         this.userRepository.manager,
-        user,
+        user.id,
         payload.businessId,
       );
       if (!site) throw invalid();

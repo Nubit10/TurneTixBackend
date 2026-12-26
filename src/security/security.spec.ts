@@ -18,7 +18,7 @@ import {
   encryptWith,
   fingerprintWith,
 } from './helpers/secrets';
-import { EVENTS } from './interfaces/security-events';
+import { EVENTS, SecurityEventType } from './interfaces/security-events';
 import { SecurityEventsService } from './security-events.service';
 
 describe('Lista blanca de eventos (C1, C4)', () => {
@@ -46,6 +46,14 @@ describe('Lista blanca de eventos (C1, C4)', () => {
     expect(shouldSaveEvent({ type: EVENTS.INICIO_SESION, success: true })).toBe(
       false,
     );
+  });
+
+  it('quién entró a otra sede y quién la ganó o perdió (SPEC-65)', () => {
+    const saved = (type: SecurityEventType, detail?: object) =>
+      shouldSaveEvent({ type, success: true, detail: { ...detail } });
+    expect(saved(EVENTS.SEDE_ABIERTA)).toBe(true);
+    expect(saved(EVENTS.USUARIO_ACTUALIZADO, { sede: 'quitada' })).toBe(true);
+    expect(saved(EVENTS.USUARIO_ACTUALIZADO, { campos: ['rol'] })).toBe(false);
   });
 
   it('un fallo nunca se guarda, aunque su tipo esté en la lista', () => {

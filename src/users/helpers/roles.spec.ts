@@ -11,7 +11,7 @@ import {
   checkKeepsAnAdmin,
   checkUpdate,
   PORTER_ONLY_REGISTERS,
-  checkOwnerAccount,
+  checkReach,
 } from './permission-policy';
 
 const admin = { id: 'a1', role: UserRole.ADMIN, sections: null };
@@ -34,28 +34,33 @@ describe('la contraseña propia desde Usuarios (SPEC-54)', () => {
   });
 });
 
-describe('la cuenta del dueño de la institución (SPEC-56)', () => {
-  const owner = { id: 'dueno', organizationId: 'org' };
+describe('la cuenta de quien lleva más sedes (SPEC-65)', () => {
+  const reach = (
+    id: string,
+    siteIds: string[],
+    organizationId: string | null = null,
+  ) => ({ id, siteIds, organizationId });
+  const all = reach('todas', ['norte', 'sur'], 'org');
+  const two = reach('dos', ['norte', 'sur']);
+  const north = reach('norte', ['norte']);
 
-  it('solo la cambian él mismo, otro dueño de la misma institución o Turnetix', () => {
-    const admin = { id: 'a', organizationId: null };
-    expect(checkOwnerAccount(admin, owner)?.status).toBe(403);
-    expect(
-      checkOwnerAccount({ id: 'b', organizationId: 'otra' }, owner)?.status,
-    ).toBe(403);
-    expect(checkOwnerAccount(owner, owner)).toBeNull();
-    expect(
-      checkOwnerAccount({ id: 'socio', organizationId: 'org' }, owner),
-    ).toBeNull();
+  it('el de una sede no cambia al que lleva esa y otra', () => {
+    expect(checkReach(north, two)?.status).toBe(403);
+    expect(checkReach(north, all)?.status).toBe(403);
+    expect(checkReach(reach('b', ['norte'], 'otra'), all)?.status).toBe(403);
   });
 
-  it('las demás cuentas siguen como siempre', () => {
-    expect(
-      checkOwnerAccount(
-        { id: 'a', organizationId: null },
-        { id: 'b', organizationId: null },
-      ),
-    ).toBeNull();
+  it('las mismas sedes no bastan contra quien tendrá también las futuras', () => {
+    expect(checkReach(two, all)?.status).toBe(403);
+    expect(checkReach(all, two)).toBeNull();
+  });
+
+  it('sí la cambia él mismo o quien llega igual de lejos', () => {
+    expect(checkReach(all, all)).toBeNull();
+    expect(checkReach(two, { ...two, id: 'otra' })).toBeNull();
+    expect(checkReach(all, { ...all, id: 'socio' })).toBeNull();
+    expect(checkReach(two, north)).toBeNull();
+    expect(checkReach(north, reach('b', ['norte']))).toBeNull();
   });
 });
 
@@ -155,11 +160,12 @@ describe('roles de SPEC-36', () => {
       checkUpdate(admin, self, { role: UserRole.ADMISSIONS })?.status,
     ).toBe(400);
     expect(
-      checkKeepsAnAdmin(self, { role: UserRole.PORTER }, [self])?.status,
-    ).toBe(400);
-    const other = { ...self, id: 'a2' };
+      checkKeepsAnAdmin(self, { role: UserRole.PORTER }, ['Norte'])?.reason,
+    ).toMatch(/último administrador activo de Norte/);
     expect(
-      checkKeepsAnAdmin(self, { role: UserRole.PORTER }, [self, other]),
-    ).toBeNull();
+      checkKeepsAnAdmin(self, { isActive: false }, ['Norte'])?.status,
+    ).toBe(400);
+    expect(checkKeepsAnAdmin(self, { role: UserRole.PORTER }, [])).toBeNull();
+    expect(checkKeepsAnAdmin(self, {}, ['Norte'])).toBeNull();
   });
 });

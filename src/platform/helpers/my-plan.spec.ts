@@ -7,7 +7,7 @@ const site = (id: string, isActive = true) => ({
   name: `Sede ${id}`,
   city: 'Montería',
   isActive,
-  contractedScreens: 2,
+  totalScreens: 3,
   linkedScreens: 1,
   activeUsers: 3,
 });
@@ -20,11 +20,11 @@ const CLIENT = {
   expiresOn: '2027-01-14',
   graceEndsOn: '2027-01-29',
   awaitingFirstPayment: false,
-  hasAds: false,
+  isTrial: false,
   sites: [site('a'), site('b'), site('c', false)],
 };
 const [ESENCIAL, INTEGRADO] = FIRST_PLANS as Parameters<typeof myPlanOf>[1][];
-const OWNER = { businessId: 'a', seesAllSites: true };
+const OWNER = { businessId: 'a', siteIds: ['a', 'b', 'c'] };
 
 describe('mi plan', () => {
   it('dice qué plan es y qué incluye, sin un solo precio', () => {
@@ -33,8 +33,8 @@ describe('mi plan', () => {
       name: 'Esencial',
       description: ESENCIAL!.description,
       integration: false,
-      maxScreens: 3,
-      hasAds: false,
+      includedScreens: 3,
+      siteIncludedScreens: 2,
       features: ESENCIAL!.features,
       base: null,
     });
@@ -51,17 +51,25 @@ describe('mi plan', () => {
     expect(plan!.base!.features).not.toContain('Soporte técnico por chat');
   });
 
-  it('la publicidad va incluida, o porque la contrataron', () => {
-    expect(myPlanOf(CLIENT, INTEGRADO, OWNER).plan?.hasAds).toBe(true);
-    const withAds = { ...CLIENT, hasAds: true };
-    expect(myPlanOf(withAds, ESENCIAL, OWNER).plan?.hasAds).toBe(true);
+  it('ningún plan nombra la publicidad (SPEC-66)', () => {
+    expect(JSON.stringify(FIRST_PLANS)).not.toMatch(/publicidad|ads/i);
   });
 
-  it('el dueño ve sus sedes encendidas; otro administrador, solo la suya', () => {
+  it('cada administrador ve solo las encendidas que lleva', () => {
     const idsFor = (viewer: typeof OWNER) =>
       myPlanOf(CLIENT, ESENCIAL, viewer).sites.map((s) => s.id);
     expect(idsFor(OWNER)).toEqual(['a', 'b']);
-    expect(idsFor({ businessId: 'b', seesAllSites: false })).toEqual(['b']);
+    expect(idsFor({ businessId: 'b', siteIds: ['b'] })).toEqual(['b']);
+  });
+
+  it('dice que está en su periodo gratuito', () => {
+    expect(myPlanOf(CLIENT, ESENCIAL, OWNER).isTrial).toBe(false);
+    const trial = { ...CLIENT, status: ClientStatus.TRIAL, isTrial: true };
+    expect(myPlanOf(trial, ESENCIAL, OWNER)).toMatchObject({
+      status: ClientStatus.TRIAL,
+      isTrial: true,
+      expiresOn: '2027-01-14',
+    });
   });
 
   it('sin plan no inventa nada', () => {

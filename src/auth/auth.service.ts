@@ -23,13 +23,14 @@ import { RevokedSession } from './entities/revoked-session.entity';
 import { User } from './entities/user.entity';
 import { LoginLimiter } from './helpers/login-limiter';
 import { OwnPasswordBrake } from './helpers/own-password-brake';
-import {
-  anyActiveSiteOfOwner,
-  INACTIVE_SITE,
-  siteOfOwner,
-} from './helpers/owner-site';
 import { comparePassword, DUMMY_HASH, hashPassword } from './helpers/passwords';
 import { toPublicUser } from './helpers/public-user';
+import {
+  anyActiveSite,
+  INACTIVE_SITE,
+  managesSeveral,
+  siteInReach,
+} from './helpers/site-reach';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { SECTIONS } from './interfaces/sections';
 import { UserRole } from './interfaces/user-role';
@@ -118,10 +119,7 @@ export class AuthService {
 
     this.limiter.recordSuccess(accountKey, ip);
     if (user.role !== UserRole.SUPER_ADMIN && !user.business?.isActive) {
-      const site = await anyActiveSiteOfOwner(
-        this.userRepository.manager,
-        user,
-      );
+      const site = await anyActiveSite(this.userRepository.manager, user.id);
       if (!site) {
         await reject('sede_inactiva', user.businessId);
         // Ya demostró que la cuenta es suya: se le dice la verdad.
@@ -155,15 +153,15 @@ export class AuthService {
     );
   }
 
-  /** SPEC-56: el dueño pasa a otra de sus sedes sin volver a entrar. */
+  /** SPEC-65: quien lleva varias sedes pasa a otra sin volver a entrar. */
   async enterSite(
     user: AuthenticatedUser,
     businessId: string,
     ip: string | null,
   ) {
-    const site = await siteOfOwner(
+    const site = await siteInReach(
       this.userRepository.manager,
-      user,
+      user.id,
       businessId,
     );
     if (!site) throw new NotFoundException('La sede indicada no existe.');
@@ -293,7 +291,7 @@ export class AuthService {
     });
   }
 
-  private sessionResponse(
+  private async sessionResponse(
     user: User,
     issued: { token: string; expiresAt: number },
   ) {
@@ -305,6 +303,10 @@ export class AuthService {
           timeZone: user.business.timeZone,
         }
       : null;
-    return { ...toPublicUser(user), business, ...issued };
+    /** Con más de una sede entra a «Tus sedes» y no directo a la suya (SPEC-65). */
+    const managesSites =
+      user.role === UserRole.ADMIN &&
+      (await managesSeveral(this.userRepository.manager, user.id));
+    return { ...toPublicUser(user), managesSites, business, ...issued };
   }
 }

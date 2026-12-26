@@ -1,6 +1,11 @@
 export enum UserRole {
   /** Dueño de la plataforma: administra negocios. Sin negocio. */
   SUPER_ADMIN = 'SUPER_ADMIN',
+  /**
+   * El dueño de la institución (SPEC-65, regla 25). NO administra ninguna sede:
+   * solo ve su plan y, más adelante, sus métricas. Lo crea Turnetix.
+   */
+  OWNER = 'OWNER',
   /** Administrador del negocio: ve todo dentro de su negocio. */
   ADMIN = 'ADMIN',
   /**
@@ -20,6 +25,11 @@ export const BUSINESS_ROLES = [
 ] as const;
 
 export type BusinessRole = (typeof BUSINESS_ROLES)[number];
+
+/** Las cuentas de un cliente que se manejan desde el panel de Turnetix. */
+export const CLIENT_ROLES = [UserRole.OWNER, ...BUSINESS_ROLES] as const;
+
+export type ClientRole = (typeof CLIENT_ROLES)[number];
 
 /** Admisionista y portero: operan en una sala (SPEC-36). */
 export const ROOM_ROLES: readonly UserRole[] = [

@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { EntityManager, In } from 'typeorm';
 import { User } from '../auth/entities/user.entity';
+import { sitesByUser } from '../auth/helpers/site-reach';
+import { UserRole } from '../auth/interfaces/user-role';
 import { Business } from '../businesses/entities/business.entity';
 import { RealtimeService } from '../realtime/realtime.service';
 import { ScreenDevice } from '../screens/entities/screen-device.entity';
@@ -13,6 +15,8 @@ import { Organization } from './entities/organization.entity';
 import {
   accountState,
   billingToday,
+  includedScreensOf,
+  isTrial,
   quoteOf,
   siteMonthlyPrice,
 } from './helpers/billing';
@@ -60,15 +64,27 @@ export class ClientReaderService {
       }),
     ]);
     const siteIds = sites.map((s) => s.id);
-    const [devices, users, owners] = await Promise.all([
+    const [devices, users, owners, admins] = await Promise.all([
       this.devicesOf(siteIds),
       this.usersOf(siteIds),
       this.manager.find(User, {
-        where: { organizationId: In(organizations.map((o) => o.id)) },
-        order: { createdAt: 'ASC' },
+        where: {
+          role: UserRole.OWNER,
+          organizationId: In(organizations.map((o) => o.id)),
+        },
+        order: { createdAt: 'ASC', fullName: 'ASC' },
+      }),
+      this.manager.find(User, {
+        where: { role: UserRole.ADMIN, businessId: In(siteIds) },
+        order: { createdAt: 'ASC', fullName: 'ASC' },
       }),
     ]);
+    const reach = await sitesByUser(
+      this.manager,
+      admins.map((u) => u.id),
+    );
     const today = billingToday();
+    const since = Date.now() - RECENT_DAYS * 86_400_000;
 
     return organizations.map((o) => {
       const own = sites
@@ -86,8 +102,7 @@ export class ClientReaderService {
         ? quoteOf(
             plan,
             {
-              screens: billed.map((s) => s.contractedScreens),
-              hasAds: o.hasAds,
+              extraScreens: billed.map((s) => s.extraScreens),
               period: o.period,
               agreedMonthlyPrice: o.agreedMonthlyPrice,
             },
@@ -97,6 +112,8 @@ export class ClientReaderService {
       const siteRows = own.map((s) => {
         const count = users.get(s.id);
         const linked = devices.get(s.id) ?? { linked: 0, connected: 0 };
+        const isMain = s.id === own[0].id;
+        const included = plan ? includedScreensOf(plan, isMain) : null;
         return {
           id: s.id,
           name: s.name,
@@ -105,18 +122,16 @@ export class ClientReaderService {
           department: s.department,
           timeZone: s.timeZone,
           isActive: s.isActive,
-          isMain: s.id === own[0].id,
-          contractedScreens: s.contractedScreens,
+          isMain,
+          /** Los que ya trae esta sede; null sin plan (SPEC-65). */
+          includedScreens: included,
+          extraScreens: s.extraScreens,
+          /** Los que puede conectar; null sin plan: no hay tope. */
+          totalScreens: included === null ? null : included + s.extraScreens,
           linkedScreens: linked.linked,
           connectedScreens: linked.connected,
-          /** Más televisores que los del plan: lo autorizó el dueño. */
-          abovePlan: !!plan && s.contractedScreens > plan.maxScreens,
           monthlyPrice: plan
-            ? siteMonthlyPrice(
-                plan,
-                s.contractedScreens,
-                s.id === billed[0]?.id,
-              )
+            ? siteMonthlyPrice(plan, s.extraScreens, s.id === billed[0]?.id)
             : null,
           users: count?.total ?? 0,
           activeUsers: count?.active ?? 0,
@@ -124,6 +139,8 @@ export class ClientReaderService {
           createdAt: s.createdAt,
         };
       });
+      const ownOwners = owners.filter((u) => u.organizationId === o.id);
+      const activeOwners = ownOwners.filter((u) => u.isActive);
       const sum = (key: 'users' | 'activeUsers' | 'recentUsers') =>
         siteRows.reduce((total, s) => total + s[key], 0);
       return {
@@ -141,35 +158,43 @@ export class ClientReaderService {
               id: plan.id,
               name: plan.name,
               integration: plan.integration,
-              maxScreens: plan.maxScreens,
+              includedScreens: plan.includedScreens,
+              siteIncludedScreens: plan.siteIncludedScreens,
               minimumMonthlyPrice: plan.minimumMonthlyPrice,
             }
           : null,
         period: o.period,
-        hasAds: o.hasAds,
         agreedMonthlyPrice: o.agreedMonthlyPrice,
         startsOn: o.startsOn,
         expiresOn: o.expiresOn,
         /** Tiene plan y todavía no se ha registrado su primer pago. */
         awaitingFirstPayment:
           !!plan && !!o.startsOn && o.startsOn === o.expiresOn,
+        trialEndsOn: o.trialEndsOn,
+        /** Está, o se quedó, en su periodo gratuito: todavía no paga. */
+        isTrial: isTrial(o),
         ...accountState(o, settings, today),
         suspendedAt: o.suspendedAt,
         quote,
         sites: siteRows,
-        owners: owners
-          .filter((u) => u.organizationId === o.id)
+        /** El dueño de la institución: no administra ninguna sede. */
+        owners: ownOwners.map(accountOf),
+        /** Quién administra qué: `allSites` incluye las que se abran después. */
+        admins: admins
+          .filter((u) => own.some((s) => s.id === u.businessId))
           .map((u) => ({
-            id: u.id,
-            fullName: u.fullName,
-            username: u.username,
-            isActive: u.isActive,
-            lastLoginAt: u.lastLoginAt,
+            ...accountOf(u),
+            allSites: !!u.organizationId,
+            siteIds: (reach.get(u.id) ?? []).map((s) => s.id),
           })),
+        /** Todas sus cuentas: las de las sedes y la del dueño. */
         users: {
-          total: sum('users'),
-          active: sum('activeUsers'),
-          recent: sum('recentUsers'),
+          total: sum('users') + ownOwners.length,
+          active: sum('activeUsers') + activeOwners.length,
+          recent:
+            sum('recentUsers') +
+            activeOwners.filter((u) => (u.lastLoginAt?.getTime() ?? 0) > since)
+              .length,
         },
         createdAt: o.createdAt,
       };
@@ -194,7 +219,7 @@ export class ClientReaderService {
     return out;
   }
 
-  /** Cuentas creadas, encendidas y las que entraron hace poco, por sede. */
+  /** Las cuentas que trabajan en cada sede (el dueño no): creadas, encendidas y en uso. */
   private async usersOf(siteIds: string[]) {
     if (!siteIds.length) return new Map<string, UserCount>();
     const rows = await this.manager
@@ -207,11 +232,20 @@ export class ClientReaderService {
         'recent',
       )
       .where('u.businessId IN (:...siteIds)', { siteIds })
+      .andWhere('u.role <> :owner', { owner: UserRole.OWNER })
       .groupBy('u.businessId')
       .getRawMany<UserCount>();
     return new Map(rows.map((r) => [r.businessId, r]));
   }
 }
+
+const accountOf = (u: User) => ({
+  id: u.id,
+  fullName: u.fullName,
+  username: u.username,
+  isActive: u.isActive,
+  lastLoginAt: u.lastLoginAt,
+});
 
 export type ClientRow = Awaited<
   ReturnType<ClientReaderService['read']>

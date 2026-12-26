@@ -163,7 +163,17 @@ consultorio ya no tiene sala) **implementada**: sin `show`, `showAdmissions` ni 
 **SPEC-63** (funciones de las ventanillas, y cada ventanilla con su fila: el portero elige a cuál va la persona)
 **implementada**. Antes de arrancarla, en toda base: parar la API, `pg_dump` y
 `scripts/sql/spec63-funciones-de-ventanillas.sql`, después del de la SPEC-62.
-**SPEC-52 a 63 están en GitHub** (`main`), con la SPEC-24 v3 y la SPEC-44 v2, desde el 2026-12-26, a pedido del dueño.
+**SPEC-64** (periodo gratuito de un cliente, opcional: `organizations.trialEndsOn` y estado `TRIAL`)
+**implementada**. Fuera de dev, `scripts/sql/spec64-periodo-gratuito.sql` antes de arrancar.
+**SPEC-65** (varias sedes y sus administradores, televisores incluidos en el plan, sin puesta en marcha) **implementada**,
+La base local y el 3010 ya están en esa versión.
+**En toda base, también en dev, antes de arrancar esta versión:** parar la API, `pg_dump` y
+`scripts/sql/spec65-sedes-y-televisores.sql`; al revés, se pierden los televisores contratados.
+**SPEC-66** (la publicidad no se cobra ni sale en los planes) **implementada**. En toda base que ya
+exista, antes de arrancarla: parar la API, `pg_dump` y `scripts/sql/spec66-sin-cobro-de-publicidad.sql`, después del de
+la SPEC-65. **Una base nueva** se crea con `scripts/sql/esquema-inicial.sql`, que se vuelve a sacar al cambiar una
+entidad. Para la VPS: `deploy/` y `docs/despliegue.md` del Frontend.
+**SPEC-52 a 66 están en GitHub** (`main`), con la SPEC-24 v3 y la SPEC-44 v2, desde el 2026-12-26, a pedido del dueño.
 La API del 3010 y la base local ya están en esa versión. Lo de
 antes, en `D:\MVPs\DigiTurno\respaldos`: `antes-de-spec49-y-50-2026-12-22.dump` y `dist-spec48-2026-12-22/`.
 SPEC-34 (conector que entra al sistema del negocio y trae la agenda)
@@ -312,8 +322,27 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 | [SPEC-61](docs/specs/SPEC-61-una-sola-lista-por-televisor.md) | Una sola lista por televisor: consultorios y ventanillas | implementada | `screen_offices` es lo único que decide qué muestra un TV; puede quedar vacía. Cambia las SPEC-38, 41, 46 y 57. `screenIds` opcional en `POST /offices` y `/rooms/:id/desks` (sin él, el único TV de turnos); `uncovered-offices` con ventanillas (`isDesk`, `roomName`). Migración sin diferencias en una copia y en la base local + 25 comprobaciones de la API + 637 unitarias. SQL obligatorio antes de arrancar: `scripts/sql/spec61-una-lista-por-televisor.sql` |
 | [SPEC-62](docs/specs/SPEC-62-pisos-salas-de-espera-y-televisores.md) | Pisos, salas de espera y televisores | implementada | Reemplaza el modelo de la SPEC-61. `rooms.floor` es un número; consultorio y ventanilla exigen sala; el televisor es de un piso (`floor`) y muestra salas de ese piso (`roomIds`, tabla `screen_rooms`). `GET /rooms` da `rooms`, `screens` y `withoutRoom`. Piso y sala en el comprobante y en Reportes (filtros). SQL obligatorio antes de arrancar: `scripts/sql/spec62-pisos-y-salas.sql` |
 | [SPEC-63](docs/specs/SPEC-63-funciones-y-fila-por-ventanilla.md) | Funciones de las ventanillas y una fila por ventanilla | implementada | Catálogo `/desk-functions` y `functionIds` en las ventanillas (tablas `desk_functions` y `office_functions`). `tickets.deskId`: a cuál va; null = cualquiera de su sala. Cambia «una fila por sala» de las SPEC-36 y 47: cada ventanilla llama solo a los suyos. El televisor dice la función si es una sola. 57 comprobaciones de la API en una copia + 640 unitarias. SQL obligatorio antes de arrancar: `scripts/sql/spec63-funciones-de-ventanillas.sql` |
+| [SPEC-64](docs/specs/SPEC-64-periodo-gratuito.md) | Periodo gratuito de un cliente | implementada | `trialEndsOn` al crear y editar un cliente, `isTrial` y estado `TRIAL`. Termina con el primer pago, que cuenta desde que acaba lo gratis; después corre la gracia de siempre. 26 comprobaciones de la API en una copia + 646 unitarias. SQL fuera de dev: `scripts/sql/spec64-periodo-gratuito.sql` |
+| [SPEC-65](docs/specs/SPEC-65-sedes-administradores-y-televisores-incluidos.md) | Varias sedes, quién administra cada una y televisores incluidos en el plan | implementada | v4. El dueño tiene su propio rol, `OWNER`: no administra sedes, solo entra a `/my-plan`; al crear un cliente van `owner` y `admins`, y cada sede tiene su administrador. Tabla `user_sites`; `plans.includedScreens` (sede principal), `plans.siteIncludedScreens` (cada adicional: 2, dentro de su precio) y `businesses.extraScreens` reemplazan a `maxScreens` y `contractedScreens`; la sede principal no se apaga; se quita la puesta en marcha; un cliente se crea con todas sus sedes y administradores. 75 comprobaciones de la API en una copia (v3) y 21 (v4) + 654 unitarias. SQL obligatorio antes de arrancar: `scripts/sql/spec65-sedes-y-televisores.sql` |
+| [SPEC-66](docs/specs/SPEC-66-sin-cobro-de-publicidad.md) | La publicidad no se cobra, y la base para un servidor nuevo | implementada | Sin `adsPrice` ni `hasAds`. `scripts/sql/esquema-inicial.sql`, `deploy/` (servicio, actualizar, respaldar). Probada una instalación desde cero con `STAGE=prod` y un usuario de base sin privilegios + 654 unitarias. Falta la VPS. SQL obligatorio antes de arrancar: `scripts/sql/spec66-sin-cobro-de-publicidad.sql` |
 
 ### Bitácora (solo las últimas 5 sesiones; lo viejo se borra)
+
+- **2026-12-26** — La publicidad no se cobra (SPEC-66, pedido del dueño), con la SPEC-80 del Frontend, y todo listo para
+  instalar en una VPS. Base local migrada; copia previa en `Turnetix/respaldos/antes-de-spec66-2026-12-26.dump`. En
+  GitHub.
+
+- **2026-12-26** — Varias sedes con sus administradores, televisores incluidos en el plan y sin puesta en marcha
+  (SPEC-65, aprobada por el dueño), con la SPEC-79 del frontend. Base local migrada sin perder datos; copia previa en
+  `Turnetix/respaldos/antes-de-spec65-final-2026-12-26.dump`. v3, corregida por el dueño: la sede adicional es un paquete
+  propio, de $250.000 con 2 televisores en el Esencial; copia previa en `antes-de-spec65-v3-2026-12-26.dump`.
+  v4, corregida por el dueño: el dueño de la institución no administra nada (rol `OWNER`); la sede principal tiene su
+  administrador, y cada adicional la lleva esa persona u otra. Copia previa en `antes-de-spec65-v4-2026-12-26.dump`.
+  En GitHub.
+
+- **2026-12-26** — Periodo gratuito de un cliente (SPEC-64, pedido del dueño), con la SPEC-78 del frontend. Copia
+  previa de la base en `Turnetix/respaldos/antes-de-spec64-2026-12-26.dump`. 646 unitarias y 26 comprobaciones de la
+  API en una copia. En GitHub.
 
 - **2026-12-25** — Funciones de las ventanillas y una fila por ventanilla (SPEC-63, pedido del dueño), con la SPEC-75
   del frontend. Base local migrada; copia previa en `Turnetix/respaldos/antes-de-spec63-2026-12-25.dump`. 640
@@ -322,18 +351,6 @@ Simular llamados en la cartelera (solo dev, por la API real, en vivo al TV):
 - **2026-12-25** — Piso, sala de espera, consultorios y ventanillas (SPEC-62, aprobada por el dueño), con la
   SPEC-74 del frontend. Base local migrada sin cambios en lo que muestra cada televisor; copia previa en
   `Turnetix/respaldos/antes-de-spec62-2026-12-25.dump`. 637 unitarias y 100 comprobaciones de la API. En GitHub.
-
-- **2026-12-25** — Una sola lista por televisor, con consultorios y ventanillas (SPEC-61, aprobada por el dueño),
-  con la SPEC-73 del frontend. Base local migrada sin cambios en lo que muestra cada televisor. 637 unitarias. En
-  GitHub, igual que la SPEC-24 v3 y la SPEC-44 v2. Faltan las llaves de Cloudinary en este equipo.
-
-- **2026-12-25** — El logo va en `<Nombre del negocio>/logo` (SPEC-24 v3) y lo que muestra un televisor se
-  cambia siempre (SPEC-44 v2), pedidos del dueño. 638 unitarias y el televisor en una copia de la base. En
-  GitHub.
-
-- **2026-12-25** — La institución ve su plan completo y el ticket dice de qué institución viene (pedido del
-  dueño). SPEC-60 implementada y probada en una copia de la base, con la SPEC-72 del frontend. 635 unitarias.
-  En GitHub.
 
 ---
 

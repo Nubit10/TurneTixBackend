@@ -41,6 +41,7 @@ export interface RequestedChange {
 export interface Rejection {
   reason: string;
   status: 400 | 403;
+  code?: string;
 }
 
 /** Las secciones a las que ALCANZA una cuenta. null no es "ninguna": es "las de su rol". */
@@ -100,23 +101,33 @@ function checkActionKeys(
   };
 }
 
+/** Las sedes a las que llega una cuenta (SPEC-65). */
+export interface AccountReach {
+  id: string;
+  /** Todas las de ese cliente, también las futuras. */
+  organizationId: string | null;
+  siteIds: string[];
+}
+
 /**
- * SPEC-56: la cuenta del dueño de la institución alcanza todas las sedes. El
- * administrador de una sola no puede tomarla cambiándole la contraseña.
+ * SPEC-65: nadie cambia una cuenta que llega más lejos que la suya. El
+ * administrador de una sede tomaría las demás poniéndole otra contraseña a
+ * quien lleva varias.
  */
-export function checkOwnerAccount(
-  actor: { id: string; organizationId: string | null },
-  target: { id: string; organizationId: string | null },
+export function checkReach(
+  actor: AccountReach,
+  target: AccountReach,
 ): Rejection | null {
-  if (
-    !target.organizationId ||
-    target.id === actor.id ||
-    target.organizationId === actor.organizationId
-  )
-    return null;
+  if (target.id === actor.id) return null;
+  const reaches = target.organizationId
+    ? actor.organizationId === target.organizationId
+    : target.siteIds.length <= 1 ||
+      !!actor.organizationId ||
+      target.siteIds.every((id) => actor.siteIds.includes(id));
+  if (reaches) return null;
   return {
     reason:
-      'Es la cuenta del dueño de la institución: solo él o Turnetix pueden cambiarla.',
+      'Esta persona administra más sedes que tú: solo Turnetix puede cambiar su cuenta.',
     status: 403,
   };
 }
@@ -242,24 +253,25 @@ export function checkUpdate(
   return null;
 }
 
-function isActiveAdmin(account: TargetAccount): boolean {
-  return account.role === UserRole.ADMIN && account.isActive;
-}
-
-/** Si el cambio deja al negocio sin ningún administrador activo. */
+/**
+ * Si el cambio deja alguna de sus sedes sin administrador activo (SPEC-65,
+ * regla 12). `onlyTheirs`: las sedes que nadie más administra.
+ */
 export function checkKeepsAnAdmin(
   target: TargetAccount,
   change: RequestedChange,
-  accounts: TargetAccount[],
+  onlyTheirs: string[],
 ): Rejection | null {
-  if (!isActiveAdmin(target) || !takesAdminAway(change)) return null;
-  const remaining = accounts.filter(
-    (a) => a.id !== target.id && isActiveAdmin(a),
-  );
-  if (remaining.length > 0) return null;
+  if (
+    target.role !== UserRole.ADMIN ||
+    !target.isActive ||
+    !takesAdminAway(change) ||
+    !onlyTheirs.length
+  )
+    return null;
   return {
-    reason:
-      'Es el último administrador activo: nombra otro antes de quitarle el acceso.',
+    reason: `Es el último administrador activo de ${onlyTheirs.join(', ')}: nombra otro antes de quitarle el acceso.`,
     status: 400,
+    code: 'site_without_admin',
   };
 }

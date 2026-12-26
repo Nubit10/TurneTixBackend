@@ -6,8 +6,15 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { User } from '../auth/entities/user.entity';
+import { UserSite } from '../auth/entities/user-site.entity';
 import { signatureOf } from '../auth/helpers/business-scope';
+import {
+  SITE_WITHOUT_ADMIN,
+  sitesWithoutAdmin,
+  withoutAdminMessage,
+} from '../auth/helpers/site-reach';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { UserRole } from '../auth/interfaces/user-role';
 import { isValidDate } from '../appointments/helpers/local-time';
 import { BusinessesService } from '../businesses/businesses.service';
 import { Business } from '../businesses/entities/business.entity';
@@ -35,12 +42,12 @@ import type {
 import { Organization } from './entities/organization.entity';
 import { Payment } from './entities/payment.entity';
 import { Plan } from './entities/plan.entity';
-import { billingToday } from './helpers/billing';
+import { billingToday, isTrial } from './helpers/billing';
+import { draftProblem } from './helpers/client-draft';
 import { codeFromName, freeCode } from './helpers/site-code';
 import { PaymentsService } from './payments.service';
 
 const SITE_NOT_FOUND = 'La sede indicada no existe.';
-export const ABOVE_PLAN = 'above_plan_screens';
 
 /** Los campos que se copian tal cual del formulario. */
 const PLAIN_FIELDS = [
@@ -53,10 +60,10 @@ const PLAIN_FIELDS = [
   'planId',
   'period',
   'agreedMonthlyPrice',
-  'hasAds',
   'contractNumber',
   'startsOn',
   'expiresOn',
+  'trialEndsOn',
   'notes',
 ] as const;
 
@@ -96,29 +103,62 @@ export class ClientsService {
     return { ...client, payments };
   }
 
-  /** El cliente, su primera sede y su dueño, todo o nada. */
+  /** El cliente, su dueño, sus sedes y sus administradores, todo o nada (SPEC-65). */
   async create(
     user: AuthenticatedUser,
     dto: CreateClientDto,
     ip: string | null,
   ) {
-    await this.businesses.ensureUsernameFree(dto.owner.username);
+    const problem = draftProblem(dto.sites, dto.owner, dto.admins);
+    if (problem) throw new BadRequestException({ statusCode: 400, ...problem });
+    await this.ensureUsernamesFree([
+      { field: 'owner', username: dto.owner.username },
+      ...dto.admins.map(({ username }, i) => ({
+        field: `admins.${i}`,
+        username,
+      })),
+    ]);
     const client = new Organization();
     const plan = await this.fill(client, dto);
-    this.checkScreens(plan, dto.site);
     try {
       await this.dataSource.transaction(async (m) => {
         await m.save(client);
-        const site = await BusinessesService.createSite(m, {
-          organizationId: client.id,
-          name: dto.site.name,
-          code: await this.codeFor(m, dto.site),
-          city: dto.site.city,
-          department: dto.site.department,
-          contractedScreens: dto.site.contractedScreens,
-        });
-        await m.update(Organization, client.id, { mainSiteId: site.id });
-        await BusinessesService.createAdmin(m, site.id, dto.owner, client.id);
+        // Un milisegundo entre una y otra: las listas van por fecha de creación.
+        const now = Date.now();
+        const siteIds: string[] = [];
+        for (const [i, site] of dto.sites.entries())
+          siteIds.push(
+            (
+              await BusinessesService.createSite(m, {
+                organizationId: client.id,
+                name: site.name,
+                code: await this.codeFor(m, site),
+                city: site.city,
+                department: site.department,
+                extraScreens: site.extraScreens,
+                createdAt: new Date(now + i),
+              })
+            ).id,
+          );
+        await m.update(Organization, client.id, { mainSiteId: siteIds[0] });
+        await BusinessesService.createOwner(
+          m,
+          client.id,
+          siteIds[0],
+          dto.owner,
+        );
+        for (const admin of dto.admins) {
+          const own = (admin.sites ?? [])
+            .sort((a, b) => a - b)
+            .map((n) => siteIds[n]);
+          const account = await BusinessesService.createAdmin(
+            m,
+            own[0] ?? siteIds[0],
+            admin,
+            admin.allSites ? client.id : null,
+          );
+          await addSites(m, account.id, own.slice(1));
+        }
       });
     } catch (error) {
       handleDBErrors(error, this.logger);
@@ -126,6 +166,8 @@ export class ClientsService {
     await this.record(user, ip, EVENTS.CLIENTE_CREADO, client.name, {
       clienteId: client.id,
       plan: plan?.name ?? null,
+      sedes: dto.sites.length,
+      administradores: dto.admins.length,
     });
     return this.findOne(client.id);
   }
@@ -214,9 +256,10 @@ export class ClientsService {
       throw new BadRequestException(
         `${client.name} está suspendido. Reactívalo antes de agregar una sede.`,
       );
-    this.checkScreens(client.plan ?? null, dto);
     await this.ensureSiteNameFree(clientId, dto.name);
     if (dto.admin) await this.businesses.ensureUsernameFree(dto.admin.username);
+    const admins = await this.adminsOf(clientId, dto.adminIds ?? []);
+    let siteId = '';
     try {
       await this.dataSource.transaction(async (m) => {
         const site = await BusinessesService.createSite(m, {
@@ -225,12 +268,23 @@ export class ClientsService {
           code: await this.codeFor(m, dto),
           city: dto.city,
           department: dto.department,
-          contractedScreens: dto.contractedScreens,
+          extraScreens: dto.extraScreens,
         });
+        siteId = site.id;
         if (!client.mainSiteId)
           await m.update(Organization, clientId, { mainSiteId: site.id });
         if (dto.admin)
           await BusinessesService.createAdmin(m, site.id, dto.admin);
+        for (const admin of admins)
+          // Quien las lleva todas ya la tiene.
+          if (!admin.organizationId) await addSites(m, admin.id, [site.id]);
+        if ((await sitesWithoutAdmin(m, [site.id])).length)
+          throw new BadRequestException({
+            statusCode: 400,
+            code: SITE_WITHOUT_ADMIN,
+            field: 'admin',
+            message: `Falta decir quién administra ${dto.name.trim()}.`,
+          });
       });
     } catch (error) {
       handleDBErrors(error, this.logger);
@@ -239,6 +293,16 @@ export class ClientsService {
       clienteId: clientId,
       cliente: client.name,
     });
+    // En la auditoría de la sede: quién la lleva además de la suya (SPEC-65).
+    for (const { username } of admins)
+      await this.securityEvents.record({
+        ...signatureOf(user, ip),
+        businessId: siteId,
+        type: EVENTS.USUARIO_ACTUALIZADO,
+        success: true,
+        identifier: username,
+        detail: { sede: 'agregada' },
+      });
     return this.findOne(clientId);
   }
 
@@ -259,11 +323,10 @@ export class ClientsService {
 
     if (dto.name !== undefined && dto.name.trim() !== site.name)
       await this.ensureSiteNameFree(client.id, dto.name, id);
-    if (
-      dto.contractedScreens !== undefined &&
-      dto.contractedScreens !== site.contractedScreens
-    )
-      this.checkScreens(client.plan ?? null, dto);
+    if (dto.isActive === false && client.mainSiteId === id)
+      throw new BadRequestException(
+        `${site.name} es la sede principal, la que usa el plan: no se puede apagar. Para cerrar todo, suspende el cliente.`,
+      );
     if (dto.isActive && !site.isActive && client.suspendedAt)
       throw new BadRequestException(
         `${client.name} está suspendido. Reactiva el cliente para encender sus sedes.`,
@@ -274,7 +337,7 @@ export class ClientsService {
       name,
       city,
       department,
-      contractedScreens,
+      extraScreens,
       isActive,
     } = dto;
     await this.businesses.update(id, {
@@ -283,8 +346,8 @@ export class ClientsService {
       ...(department !== undefined ? { department: department ?? '' } : {}),
     });
     await this.dataSource.transaction(async (m) => {
-      if (contractedScreens !== undefined)
-        await m.update(Business, id, { contractedScreens });
+      if (extraScreens !== undefined)
+        await m.update(Business, id, { extraScreens });
       if (isActive === false && site.isActive) await turnOff(m, [id]);
       if (isActive === true && !site.isActive)
         await m.update(Business, id, { isActive: true });
@@ -301,7 +364,8 @@ export class ClientsService {
 
   /**
    * La sede pasa a otro cliente: así se juntan varias que se crearon por
-   * separado. El dueño anterior no arrastra acceso a las sedes del nuevo.
+   * separado. Nadie arrastra acceso de un cliente al otro (SPEC-65, regla 16),
+   * y ninguna sede, ni ésta ni las que quedan, se queda sin administrador.
    */
   private async moveSite(
     user: AuthenticatedUser,
@@ -333,10 +397,47 @@ export class ClientsService {
     await this.dataSource.transaction(async (m) => {
       await m.update(
         User,
-        { businessId: site.id, organizationId: from.id },
+        {
+          businessId: site.id,
+          organizationId: from.id,
+          role: UserRole.ADMIN,
+        },
         { organizationId: null },
       );
+      // El dueño sigue con su cliente; si desaparece, su cuenta queda apagada.
+      await m.update(
+        User,
+        {
+          businessId: site.id,
+          organizationId: from.id,
+          role: UserRole.OWNER,
+        },
+        others.length
+          ? {
+              businessId:
+                others.find((s) => s.id === from.mainSiteId)?.id ??
+                others[0].id,
+            }
+          : { organizationId: targetId, isActive: false },
+      );
+      const locals = await m.find(User, {
+        where: { businessId: site.id },
+        select: { id: true },
+      });
+      if (locals.length)
+        await m.delete(UserSite, { userId: In(locals.map((u) => u.id)) });
+      await m.delete(UserSite, { businessId: site.id });
       await m.update(Business, site.id, { organizationId: targetId });
+      const alone = await sitesWithoutAdmin(m, [
+        site.id,
+        ...others.map((s) => s.id),
+      ]);
+      if (alone.length)
+        throw new BadRequestException({
+          statusCode: 400,
+          code: SITE_WITHOUT_ADMIN,
+          message: withoutAdminMessage(alone.map((s) => s.name)),
+        });
       if (!target.mainSiteId)
         await m.update(Organization, targetId, { mainSiteId: site.id });
       if (from.mainSiteId === site.id)
@@ -368,6 +469,11 @@ export class ClientsService {
   /** Pasa el formulario al cliente, con sus comprobaciones. Devuelve su plan. */
   private async fill(client: Organization, dto: Partial<ClientDataDto>) {
     const previousPlan = client.planId ?? null;
+    const previousTrial = client.trialEndsOn ?? null;
+    const hasPaid =
+      !!client.expiresOn &&
+      client.expiresOn !== client.startsOn &&
+      !isTrial(client);
     for (const key of PLAIN_FIELDS)
       if (dto[key] !== undefined) Object.assign(client, { [key]: dto[key] });
     client.normalizeFields();
@@ -379,11 +485,13 @@ export class ClientsService {
         ...(client.id ? { id: Not(client.id) } : {}),
       });
       if (same)
-        throw new BadRequestException(
-          `Ese NIT ya es de ${same.name}. Agrégale una sede a ese cliente.`,
-        );
+        throw new BadRequestException({
+          statusCode: 400,
+          field: 'taxId',
+          message: `Ese NIT ya es de ${same.name}. Agrégale una sede a ese cliente.`,
+        });
     }
-    for (const date of [client.startsOn, client.expiresOn])
+    for (const date of [client.startsOn, client.expiresOn, client.trialEndsOn])
       if (date && !isValidDate(date))
         throw new BadRequestException(`La fecha ${date} no existe.`);
 
@@ -402,6 +510,23 @@ export class ClientsService {
       client.expiresOn ??= client.startsOn;
     }
     client.plan = plan;
+    if (dto.trialEndsOn !== undefined && dto.trialEndsOn !== previousTrial) {
+      if (hasPaid)
+        throw new BadRequestException(
+          'Este cliente ya pagó: el periodo gratuito es solo antes del primer pago. Para regalarle días, cambia su vencimiento.',
+        );
+      if (dto.trialEndsOn && !plan)
+        throw new BadRequestException(
+          'Elige un plan para darle un periodo gratuito.',
+        );
+      // Con lo gratis, vence al terminar; al quitarlo, queda debiendo desde el inicio.
+      client.expiresOn =
+        dto.trialEndsOn ?? dto.expiresOn ?? client.startsOn ?? null;
+    }
+    if (isTrial(client) && client.trialEndsOn! <= client.startsOn!)
+      throw new BadRequestException(
+        'El periodo gratuito debe terminar después de la fecha de inicio.',
+      );
     if (
       client.startsOn &&
       client.expiresOn &&
@@ -413,18 +538,42 @@ export class ClientsService {
     return plan;
   }
 
-  /** Más que el máximo del plan, solo con la autorización expresa del dueño (regla 7). */
-  private checkScreens(
-    plan: Plan | null,
-    dto: { contractedScreens?: number; authorizeExtraScreens?: boolean },
+  /** El usuario es único en toda la plataforma; dice cuál de los nuevos no sirve. */
+  private async ensureUsernamesFree(
+    people: { field: string; username: string }[],
   ) {
-    const wanted = dto.contractedScreens ?? 1;
-    if (!plan || wanted <= plan.maxScreens || dto.authorizeExtraScreens) return;
-    throw new BadRequestException({
-      statusCode: 400,
-      code: ABOVE_PLAN,
-      message: `El plan ${plan.name} llega a ${plan.maxScreens} televisores por sede. Para poner ${wanted}, autorízalo.`,
+    const usernames = people.map((p) => p.username.trim().toLowerCase());
+    const taken = await this.dataSource.manager.find(User, {
+      where: { username: In(usernames) },
+      select: { id: true, username: true },
     });
+    const i = usernames.findIndex((u) => taken.some((t) => t.username === u));
+    if (i >= 0)
+      throw new BadRequestException({
+        statusCode: 400,
+        field: `${people[i].field}.username`,
+        message: `El usuario "${usernames[i]}" ya está en uso. Elige otro.`,
+      });
+  }
+
+  /** Administradores de ESE cliente; con uno que no lo sea, 400. */
+  private async adminsOf(clientId: string, ids: string[]) {
+    if (!ids.length) return [];
+    const admins = await this.dataSource.manager.find(User, {
+      where: {
+        id: In(ids),
+        role: UserRole.ADMIN,
+        business: { organizationId: clientId },
+      },
+      select: { id: true, username: true, organizationId: true },
+    });
+    if (admins.length !== ids.length)
+      throw new BadRequestException({
+        statusCode: 400,
+        field: 'adminIds',
+        message: 'Uno de los administradores elegidos no es de este cliente.',
+      });
+    return admins;
   }
 
   private async codeFor(
@@ -476,6 +625,14 @@ export class ClientsService {
   }
 }
 
+const addSites = async (m: EntityManager, userId: string, ids: string[]) => {
+  if (ids.length)
+    await m.insert(
+      UserSite,
+      ids.map((businessId) => ({ userId, businessId })),
+    );
+};
+
 /** Apaga las sedes y cierra a sus médicos: los demás ya no pasan por `isActive`. */
 async function turnOff(m: EntityManager, ids: string[]) {
   if (!ids.length) return;
@@ -493,7 +650,7 @@ const wordsOf = (c: ClientRow) =>
     c.taxId,
     c.contactName,
     ...c.sites.flatMap((s) => [s.name, s.city, s.department]),
-    ...c.owners.map((o) => o.fullName),
+    ...[...c.owners, ...c.admins].map((a) => a.fullName),
   ]
     .filter(Boolean)
     .join(' ');

@@ -8,14 +8,11 @@ import {
   BILLING_TIME_ZONE,
   billingToday,
   expiryNoticeFor,
+  isTrial,
 } from './helpers/billing';
 
 const when = (daysLeft: number) =>
-  daysLeft === 0
-    ? 'vence hoy'
-    : daysLeft === 1
-      ? 'vence mañana'
-      : `vence en ${daysLeft} días`;
+  daysLeft === 0 ? 'hoy' : daysLeft === 1 ? 'mañana' : `en ${daysLeft} días`;
 
 /** Cada mañana, al celular del dueño: a quién se le está venciendo el plan (SPEC-56, regla 9). */
 @Injectable()
@@ -47,8 +44,10 @@ export class ExpiryNoticesJob {
           lastExpiryNotice: notice.key,
         });
         await this.push.notifyOwners({
-          title: 'Plan por vencer',
-          body: `${client.name}: ${when(notice.daysLeft)}.`,
+          title: isTrial(client)
+            ? 'Periodo gratuito por terminar'
+            : 'Plan por vencer',
+          body: `${client.name}: ${isTrial(client) ? 'termina' : 'vence'} ${when(notice.daysLeft)}.`,
           url: `/plataforma/clientes/${client.id}`,
           tag: `vence-${client.id}`,
         });

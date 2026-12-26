@@ -16,8 +16,6 @@ export function toPublicUser(user: User) {
       ? { id: user.room.id, name: user.room.name, floor: user.room.floor }
       : null,
     businessId: user.businessId,
-    // SPEC-56: el dueño de la institución entra a todas sus sedes.
-    isOwner: !!user.organizationId,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

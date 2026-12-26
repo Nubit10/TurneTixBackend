@@ -15,6 +15,7 @@ import { Organization } from './entities/organization.entity';
 import { Payment } from './entities/payment.entity';
 import {
   addMonths,
+  anchorDayOf,
   billingToday,
   MONTHS_OF,
   timingOf,
@@ -113,10 +114,7 @@ export class PaymentsService {
         months = dto.months ?? MONTHS_OF[client.period];
         // Desde el vencimiento, no desde hoy: pagar antes no hace perder días.
         coversFrom = client.expiresOn;
-        const anchor = client.startsOn
-          ? Number(client.startsOn.slice(8))
-          : undefined;
-        coversTo = addMonths(coversFrom, months, anchor);
+        coversTo = addMonths(coversFrom, months, anchorDayOf(client));
         await m.update(Organization, client.id, { expiresOn: coversTo });
       }
       const payment = await m.save(

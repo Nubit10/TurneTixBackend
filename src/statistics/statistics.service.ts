@@ -319,8 +319,9 @@ export class StatisticsService {
       ? await this.manager
           .createQueryBuilder(User, 'u')
           .select(['u.id', 'u.fullName'])
+          // Salen de los turnos de este negocio. Quien lleva varias sedes también
+          // llama aquí, aunque su cuenta sea de otra (SPEC-65).
           .where('u.id IN (:...userIds)', { userIds })
-          .andWhere('u.businessId = :businessId', { businessId })
           .getMany()
       : [];
     return {

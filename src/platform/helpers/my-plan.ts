@@ -8,9 +8,9 @@ type PlanForSale = Pick<
   | 'name'
   | 'description'
   | 'integration'
-  | 'maxScreens'
+  | 'includedScreens'
+  | 'siteIncludedScreens'
   | 'features'
-  | 'adsPrice'
 >;
 
 export interface MyPlan {
@@ -21,25 +21,28 @@ export interface MyPlan {
   expiresOn: string | null;
   graceEndsOn: string | null;
   awaitingFirstPayment: boolean;
+  /** Lo que tiene es su periodo gratuito, que termina en `expiresOn` (SPEC-64). */
+  isTrial: boolean;
   plan: {
     name: string;
     description: string;
     integration: boolean;
-    /** Por sede, sin autorización del dueño. */
-    maxScreens: number;
-    /** Publicidad en los televisores: va en el plan, o la contrataron aparte. */
-    hasAds: boolean;
+    /** Los televisores que trae la sede principal. */
+    includedScreens: number;
+    /** Los que trae cada sede adicional. */
+    siteIncludedScreens: number;
     features: string[];
     /** El plan que éste trae completo, con lo que no se repite arriba. */
     base: { name: string; features: string[] } | null;
   } | null;
-  /** Todas las encendidas para el dueño; para otro administrador, solo la suya. */
+  /** Las encendidas que administra quien pregunta; al dueño, todas (SPEC-65). */
   sites: {
     id: string;
     name: string;
     city: string | null;
     isCurrent: boolean;
-    contractedScreens: number;
+    /** Los incluidos más los adicionales; null sin plan. */
+    totalScreens: number | null;
     linkedScreens: number;
     activeUsers: number;
   }[];
@@ -63,6 +66,7 @@ export const NO_PLAN: MyPlan = {
   expiresOn: null,
   graceEndsOn: null,
   awaitingFirstPayment: false,
+  isTrial: false,
   plan: null,
   sites: [],
 };
@@ -77,7 +81,7 @@ export function myPlanOf(
     | 'expiresOn'
     | 'graceEndsOn'
     | 'awaitingFirstPayment'
-    | 'hasAds'
+    | 'isTrial'
   > & {
     sites: Pick<
       ClientRow['sites'][number],
@@ -85,13 +89,13 @@ export function myPlanOf(
       | 'name'
       | 'city'
       | 'isActive'
-      | 'contractedScreens'
+      | 'totalScreens'
       | 'linkedScreens'
       | 'activeUsers'
     >[];
   },
   plan: PlanForSale | null,
-  viewer: { businessId: string; seesAllSites: boolean },
+  viewer: { businessId: string | null; siteIds: string[] },
   base: Pick<Plan, 'name' | 'features'> | null = null,
 ): MyPlan {
   return {
@@ -102,12 +106,13 @@ export function myPlanOf(
     expiresOn: client.expiresOn,
     graceEndsOn: client.graceEndsOn,
     awaitingFirstPayment: client.awaitingFirstPayment,
+    isTrial: client.isTrial,
     plan: plan && {
       name: plan.name,
       description: plan.description,
       integration: plan.integration,
-      maxScreens: plan.maxScreens,
-      hasAds: plan.adsPrice === 0 || client.hasAds,
+      includedScreens: plan.includedScreens,
+      siteIncludedScreens: plan.siteIncludedScreens,
       features: base
         ? plan.features.filter((f) => !WHOLE_PLAN.test(f.trim()))
         : plan.features,
@@ -117,15 +122,13 @@ export function myPlanOf(
       },
     },
     sites: client.sites
-      .filter((s) =>
-        viewer.seesAllSites ? s.isActive : s.id === viewer.businessId,
-      )
+      .filter((s) => s.isActive && viewer.siteIds.includes(s.id))
       .map((s) => ({
         id: s.id,
         name: s.name,
         city: s.city,
         isCurrent: s.id === viewer.businessId,
-        contractedScreens: s.contractedScreens,
+        totalScreens: s.totalScreens,
         linkedScreens: s.linkedScreens,
         activeUsers: s.activeUsers,
       })),

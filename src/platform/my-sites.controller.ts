@@ -16,7 +16,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { UserRole } from '../auth/interfaces/user-role';
 import { MySitesService } from './my-sites.service';
 
-/** Lo que el dueño de la institución ve de sus sedes y de su plan (SPEC-56). */
+/** Lo que un administrador ve de sus sedes y de su plan (SPEC-56 y SPEC-65). */
 @ApiTags('My sites')
 @Controller()
 @Auth(UserRole.ADMIN)
@@ -41,7 +41,9 @@ export class MySitesController {
     return this.auth.enterSite(user, businessId, ip || null);
   }
 
+  /** También el dueño (SPEC-65, regla 26): es lo único que lee. */
   @Get('my-plan')
+  @Auth(UserRole.ADMIN, UserRole.OWNER)
   plan(@GetUser() user: AuthenticatedUser) {
     return this.mySites.plan(user);
   }

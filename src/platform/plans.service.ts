@@ -75,9 +75,7 @@ export class PlansService implements OnApplicationBootstrap {
            RETURNING id
          )
          UPDATE businesses SET
-           "organizationId" = (SELECT id FROM client),
-           "contractedScreens" = GREATEST(1, (
-             SELECT COUNT(*) FROM screen_devices WHERE "businessId" = $1))
+           "organizationId" = (SELECT id FROM client)
          WHERE id = $1 AND EXISTS (SELECT 1 FROM client)`,
         [id],
       );
@@ -217,11 +215,9 @@ export const publicPlan = (p: Plan) => ({
   integration: p.integration,
   monthlyPrice: p.monthlyPrice,
   extraScreenPrice: p.extraScreenPrice,
-  maxScreens: p.maxScreens,
+  includedScreens: p.includedScreens,
   extraSitePrice: p.extraSitePrice,
-  setupPrice: p.setupPrice,
-  siteSetupPrice: p.siteSetupPrice,
-  adsPrice: p.adsPrice,
+  siteIncludedScreens: p.siteIncludedScreens,
   minimumMonthlyPrice: p.minimumMonthlyPrice,
   features: p.features,
   isActive: p.isActive,

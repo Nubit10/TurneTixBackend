@@ -4,8 +4,8 @@ import { EntityManager } from 'typeorm';
 import { SupportTicket } from '../support/entities/support-ticket.entity';
 import { SupportStatus } from '../support/interfaces/support-status';
 import { ClientReaderService } from './client-reader.service';
-import { billingToday } from './helpers/billing';
-import { ClientStatus } from './interfaces/billing';
+import { billingToday, NOTICE_DAYS } from './helpers/billing';
+import { BillingPeriod, ClientStatus } from './interfaces/billing';
 import { PaymentsService } from './payments.service';
 
 /** Lo que pide atención, con lo más urgente primero. */
@@ -14,6 +14,12 @@ const ATTENTION: ClientStatus[] = [
   ClientStatus.OVERDUE,
   ClientStatus.EXPIRING,
 ];
+
+/** Un periodo gratuito pide atención cuando se está acabando. */
+const needsAttention = (c: { status: ClientStatus; daysLeft: number | null }) =>
+  ATTENTION.includes(c.status) ||
+  (c.status === ClientStatus.TRIAL &&
+    (c.daysLeft ?? 0) <= NOTICE_DAYS[BillingPeriod.MONTHLY]);
 
 /** El resumen del dueño de Turnetix (SPEC-56). */
 @Injectable()
@@ -46,9 +52,13 @@ export class OverviewService {
           clients: (plans.get(plan.id)?.clients ?? 0) + 1,
         });
 
-    // Lo que entra al mes: los que tienen plan y no están suspendidos.
+    // Lo que entra al mes: los que tienen plan, sin los suspendidos ni los que
+    // están en su periodo gratuito.
     const paying = clients.filter(
-      (c) => c.quote && c.status !== ClientStatus.SUSPENDED,
+      (c) =>
+        c.quote &&
+        c.status !== ClientStatus.SUSPENDED &&
+        c.status !== ClientStatus.TRIAL,
     );
     const late = paying.filter(
       (c) =>
@@ -68,7 +78,7 @@ export class OverviewService {
         byPlan: [...plans.values()].sort((a, b) => b.clients - a.clients),
       },
       attention: clients
-        .filter((c) => ATTENTION.includes(c.status))
+        .filter(needsAttention)
         .sort((a, b) => (a.daysLeft ?? 0) - (b.daysLeft ?? 0))
         .map((c) => ({
           id: c.id,
@@ -78,6 +88,7 @@ export class OverviewService {
           expiresOn: c.expiresOn,
           graceEndsOn: c.graceEndsOn,
           awaitingFirstPayment: c.awaitingFirstPayment,
+          isTrial: c.isTrial,
           planName: c.plan?.name ?? null,
           amount: c.quote?.total ?? null,
         })),
@@ -99,7 +110,8 @@ export class OverviewService {
         recent: add(clients, (c) => c.users.recent),
       },
       screens: {
-        contracted: add(sites, (s) => s.contractedScreens),
+        /** Los que pueden conectar; sin plan no hay tope y cuentan los que tienen. */
+        contracted: add(sites, (s) => s.totalScreens ?? s.linkedScreens),
         linked: add(sites, (s) => s.linkedScreens),
         connected: add(sites, (s) => s.connectedScreens),
       },

@@ -1,2 +1,5 @@
 *.cmd text eol=crlf
 *.patch -text
+# Se ejecutan en la VPS (Linux): siempre con fin de línea LF.
+*.sh text eol=lf
+*.service text eol=lf

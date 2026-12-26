@@ -28,8 +28,9 @@ export class User {
   business?: Business | null;
 
   /**
-   * SPEC-56: solo en el dueño de la institución (un ADMIN). Entra a todas las
-   * sedes de ese cliente, y solo él o Turnetix cambian su cuenta.
+   * SPEC-65: en un ADMIN, que lleva TODAS las sedes de ese cliente, también las
+   * que se abran después; quien lleva algunas las tiene en `user_sites`. En un
+   * OWNER, de qué cliente es dueño: no le da ninguna sede.
    */
   @Column('uuid', { nullable: true })
   organizationId: string | null;

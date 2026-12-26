@@ -11,9 +11,15 @@ import { EntityManager, In, Not, Repository } from 'typeorm';
 import { UserAdmissionRoom } from '../auth/entities/user-admission-room.entity';
 import { UserReferralOffice } from '../auth/entities/user-referral-office.entity';
 import { User } from '../auth/entities/user.entity';
+import { UserSite } from '../auth/entities/user-site.entity';
 import { OwnPasswordBrake } from '../auth/helpers/own-password-brake';
 import { comparePassword, hashPassword } from '../auth/helpers/passwords';
 import { toPublicUser } from '../auth/helpers/public-user';
+import {
+  adminsFromElsewhere,
+  sitesByUser,
+  sitesWithoutAdmin,
+} from '../auth/helpers/site-reach';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { sectionsOfRole } from '../auth/interfaces/sections';
 import {
@@ -50,7 +56,7 @@ import {
   Actor,
   checkCreate,
   checkKeepsAnAdmin,
-  checkOwnerAccount,
+  checkReach,
   checkUpdate,
   Rejection,
   RequestedChange,
@@ -73,32 +79,55 @@ export class UsersService {
 
   private readonly ownPassword: OwnPasswordBrake;
 
-  async findAll(businessId: string, { limit = 50, offset = 0 }: PaginationDto) {
+  async findAll(
+    actor: AuthenticatedUser,
+    { limit = 50, offset = 0 }: PaginationDto,
+  ) {
+    const businessId = this.requireBusiness(actor);
+    const visitors = await adminsFromElsewhere(
+      this.userRepository.manager,
+      businessId,
+    );
     const users = await this.userRepository.find({
-      where: { businessId },
+      where: [
+        // El dueño no es personal de la sede: ni se ve ni se cambia desde aquí.
+        { businessId, role: Not(UserRole.OWNER) },
+        // SPEC-65: también quien la administra desde otra, para saber quién entra.
+        ...(visitors.length ? [{ id: In(visitors) }] : []),
+      ],
       relations: { room: true },
       order: { fullName: 'ASC' },
       take: limit,
       skip: offset,
     });
-    return this.withPlaces(users);
+    return this.withPlaces(users, actor);
   }
 
-  async findOne(businessId: string, id: string) {
-    const user = await this.findInBusiness(businessId, id);
-    return (await this.withPlaces([user]))[0];
+  async findOne(actor: AuthenticatedUser, id: string) {
+    const user = await this.findInBusiness(this.requireBusiness(actor), id);
+    return (await this.withPlaces([user], actor))[0];
   }
 
   /** Las cuentas con sus consultorios (SPEC-41), sus admisiones y su ventanilla (SPEC-47). */
-  private async withPlaces(users: User[]) {
+  private async withPlaces(users: User[], actor: AuthenticatedUser) {
     const ids = users.map((u) => u.id);
-    const [offices, rooms, desks] = await Promise.all([
+    const [offices, rooms, desks, sites] = await Promise.all([
       this.referralOfficesOf(ids),
       this.admissionRoomsOf(ids),
       this.desksOf(ids),
+      sitesByUser(this.userRepository.manager, [...ids, actor.id]),
     ]);
+    const reachOf = (u: User) => ({
+      id: u.id,
+      organizationId: u.organizationId,
+      siteIds: (sites.get(u.id) ?? []).map((s) => s.id),
+    });
     return users.map((u) => ({
       ...toPublicUser(u),
+      // SPEC-65: su cuenta es de otra sede y también administra ésta.
+      isFromAnotherSite: u.businessId !== actor.businessId,
+      managesSites: (sites.get(u.id)?.length ?? 0) > 1,
+      canEdit: checkReach(reachOf(actor), reachOf(u)) === null,
       referralOffices: (offices.get(u.id) ?? []).map(toReferralOffice),
       // Un portero de antes de SPEC-47, con sala fija, solo manda a esa.
       admissionRooms:
@@ -191,7 +220,7 @@ export class UsersService {
         ],
         signature,
       );
-      return this.findOne(businessId, user.id);
+      return this.findOne(actor, user.id);
     } catch (error) {
       handleDBErrors(error, this.logger);
     }
@@ -223,11 +252,27 @@ export class UsersService {
     };
 
     const signature = this.signature(actor, ip);
-    const accounts = await this.userRepository.find({ where: { businessId } });
+    const manager = this.userRepository.manager;
+    const sites = await sitesByUser(manager, [actor.id, target.id]);
+    const siteIdsOf = (userId: string) =>
+      (sites.get(userId) ?? []).map((s) => s.id);
+    const onlyTheirs = await sitesWithoutAdmin(
+      manager,
+      siteIdsOf(target.id),
+      target.id,
+    );
     const rejection =
-      checkOwnerAccount(actor, target) ??
+      checkReach(
+        { ...pickReach(actor), siteIds: siteIdsOf(actor.id) },
+        { ...pickReach(target), siteIds: siteIdsOf(target.id) },
+      ) ??
+      this.checkRoleFromAnotherSite(actor, target, dto) ??
       checkUpdate(this.toActor(actor), target, change) ??
-      checkKeepsAnAdmin(target, change, accounts);
+      checkKeepsAnAdmin(
+        target,
+        change,
+        onlyTheirs.map((s) => s.name),
+      );
     if (rejection) {
       await this.securityEvents.recordMany(
         [rejectedEditNote(target, rejection.reason)],
@@ -300,6 +345,9 @@ export class UsersService {
     if (dto.username !== undefined) target.username = dto.username;
     if (dto.area !== undefined) target.area = dto.area;
     if (dto.role !== undefined) target.role = dto.role;
+    // SPEC-65: solo un administrador lleva varias sedes.
+    const losesSites = target.role !== UserRole.ADMIN;
+    if (losesSites) target.organizationId = null;
     if (sections !== undefined) target.sections = sections;
     if (target.role === UserRole.PORTER) target.sections = null;
     // SPEC-36: la sala, solo de admisionista y portero; al administrador se le quita.
@@ -320,6 +368,7 @@ export class UsersService {
     try {
       await this.userRepository.manager.transaction(async (m) => {
         await m.save(target);
+        if (losesSites) await m.delete(UserSite, { userId: target.id });
         await this.writeReferrals(m, target.id, referralOfficeIds);
         await this.writeAdmissionRooms(m, target.id, admissionRoomIds);
         if (clerkDesk !== undefined) {
@@ -341,7 +390,7 @@ export class UsersService {
       });
       if (changedRooms.length)
         await this.desks.changed(businessId, changedRooms);
-      const saved = await this.findOne(businessId, target.id);
+      const saved = await this.findOne(actor, target.id);
       await this.securityEvents.recordMany(
         editNotes(
           before,
@@ -574,14 +623,43 @@ export class UsersService {
     return roomId;
   }
 
-  /** Un id de otro negocio responde 404, no 403: no se delata que existe. */
+  /**
+   * Un id de otro negocio responde 404, no 403: no se delata que existe. El
+   * administrador que lleva esta sede desde otra sí es de aquí (SPEC-65).
+   */
   private async findInBusiness(businessId: string, id: string) {
     const user = await this.userRepository.findOne({
-      where: { id, businessId },
+      where: { id },
       relations: { room: true },
     });
-    if (!user) throw new NotFoundException('El usuario indicado no existe.');
-    return user;
+    if (
+      user &&
+      user.role !== UserRole.OWNER &&
+      (user.businessId === businessId ||
+        (
+          await adminsFromElsewhere(this.userRepository.manager, businessId)
+        ).includes(id))
+    )
+      return user;
+    throw new NotFoundException('El usuario indicado no existe.');
+  }
+
+  /** Con otro rol trabaja en su sede, y sus salas y ventanillas son de allá. */
+  private checkRoleFromAnotherSite(
+    actor: AuthenticatedUser,
+    target: User,
+    dto: UpdateUserDto,
+  ): Rejection | null {
+    if (
+      target.businessId === actor.businessId ||
+      dto.role === undefined ||
+      dto.role === target.role
+    )
+      return null;
+    return {
+      reason: `La cuenta de ${target.fullName} es de otra sede: su rol se cambia desde allá.`,
+      status: 400,
+    };
   }
 
   /** El usuario es único en TODA la plataforma (SPEC-02 v3), no solo en el negocio. */
@@ -624,9 +702,19 @@ export class UsersService {
     if (!rejection) return;
     throw rejection.status === 403
       ? new ForbiddenException(rejection.reason)
-      : new BadRequestException(rejection.reason);
+      : new BadRequestException(
+          rejection.code
+            ? {
+                statusCode: 400,
+                code: rejection.code,
+                message: rejection.reason,
+              }
+            : rejection.reason,
+        );
   }
 }
+
+const pickReach = ({ id, organizationId }: User) => ({ id, organizationId });
 
 export interface DeskOfUser {
   id: string;

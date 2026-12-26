@@ -14,6 +14,8 @@ export enum ClientKind {
 
 export enum ClientStatus {
   NO_PLAN = 'NO_PLAN',
+  /** En su periodo gratuito: usa todo y todavía no paga (SPEC-64). */
+  TRIAL = 'TRIAL',
   ACTIVE = 'ACTIVE',
   EXPIRING = 'EXPIRING',
   /** Venció y corre el plazo: todo funciona. */
@@ -26,7 +28,6 @@ export enum ClientStatus {
 
 export enum PaymentConcept {
   SUBSCRIPTION = 'SUBSCRIPTION',
-  SETUP = 'SETUP',
   OTHER = 'OTHER',
 }
 

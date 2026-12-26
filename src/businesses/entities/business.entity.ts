@@ -44,9 +44,9 @@ export class Business {
   @JoinColumn({ name: 'organizationId' })
   organization?: Organization | null;
 
-  /** Televisores que paga esta sede. Solo pone tope si el cliente tiene plan. */
-  @Column('int', { default: 1 })
-  contractedScreens: number;
+  /** Televisores que paga ADEMÁS de los que ya incluye su plan (SPEC-65). */
+  @Column('int', { default: 0 })
+  extraScreens: number;
 
   @Column('bool', { default: true })
   isActive: boolean;

@@ -10,7 +10,12 @@ import {
   BILLING_SETTINGS_ID,
   BillingSettings,
 } from '../platform/entities/billing-settings.entity';
-import { accountState, billingToday } from '../platform/helpers/billing';
+import {
+  accountState,
+  billingToday,
+  includedScreensOf,
+  isTrial,
+} from '../platform/helpers/billing';
 import { ClientStatus } from '../platform/interfaces/billing';
 import { ScreenDevice } from '../screens/entities/screen-device.entity';
 
@@ -55,7 +60,7 @@ export class PlanLimitsService {
       throw new ForbiddenException({
         statusCode: 403,
         code: PLAN_RESTRICTED,
-        message: `El plan de la institución está vencido y por ahora no se pueden crear ${what}. Los llamados siguen funcionando. Escríbenos por Soporte técnico.`,
+        message: `${isTrial(account.organization) ? 'Terminó el periodo gratuito de la institución' : 'El plan de la institución está vencido'} y por ahora no se pueden crear ${what}. Los llamados siguen funcionando. Escríbenos por Soporte técnico.`,
       });
   }
 
@@ -71,14 +76,16 @@ export class PlanLimitsService {
   /** 400 si ya están conectados los televisores del plan. */
   async assertScreenFree(businessId: string, m: EntityManager = this.manager) {
     const account = await this.accountOf(businessId, m);
-    if (!account?.organization.planId) return;
-    const contracted = account.site.contractedScreens;
+    const plan = account?.organization.plan;
+    if (!plan) return;
+    const isMain = account.organization.mainSiteId === businessId;
+    const total = includedScreensOf(plan, isMain) + account.site.extraScreens;
     const linked = await m.countBy(ScreenDevice, { businessId });
-    if (linked >= contracted)
+    if (linked >= total)
       throw new BadRequestException({
         statusCode: 400,
         code: PLAN_SCREENS_FULL,
-        message: `Tu plan incluye ${contracted === 1 ? '1 televisor y ya está conectado' : `${contracted} televisores y ya están conectados`}. Desvincula uno, o pide otro por Soporte técnico.`,
+        message: `Esta sede tiene ${total === 1 ? '1 televisor y ya está conectado' : `${total} televisores y ya están conectados`}. Desvincula uno, o pide uno adicional por Soporte técnico.`,
       });
   }
 }

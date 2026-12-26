@@ -6,7 +6,12 @@ import {
 } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
+  IsDefined,
   IsEmail,
   IsEnum,
   IsInt,
@@ -94,11 +99,6 @@ export class ClientDataDto {
   })
   agreedMonthlyPrice?: number | null;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsBoolean({ message: 'Indica si tiene publicidad.' })
-  hasAds?: boolean;
-
   @ApiPropertyOptional({ nullable: true })
   @ValidateIf(nullable)
   @IsString({ message: 'El contrato debe ser texto.' })
@@ -118,6 +118,16 @@ export class ClientDataDto {
   @ValidateIf(nullable)
   @Matches(DATE_FORMAT, DATE)
   expiresOn?: string | null;
+
+  @ApiPropertyOptional({
+    example: '2027-01-30',
+    nullable: true,
+    description:
+      'Hasta cuándo es gratis (SPEC-64). Null: sin periodo gratuito. Solo antes del primer pago.',
+  })
+  @ValidateIf(nullable)
+  @Matches(DATE_FORMAT, DATE)
+  trialEndsOn?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
   @ValidateIf(nullable)
@@ -147,19 +157,15 @@ export class SiteDataDto {
   @MaxLength(80, { message: 'El departamento no puede superar 80 letras.' })
   department?: string | null;
 
-  @ApiPropertyOptional({ example: 1 })
-  @IsOptional()
-  @IsInt({ message: 'Los televisores deben ser un número entero.' })
-  @Min(1, { message: 'La sede debe tener al menos un televisor.' })
-  @Max(100, { message: 'El máximo es de 100 televisores.' })
-  contractedScreens?: number;
-
   @ApiPropertyOptional({
-    description: 'Autoriza pasar del máximo de televisores del plan.',
+    example: 0,
+    description: 'Televisores además de los que incluye el plan.',
   })
   @IsOptional()
-  @IsBoolean({ message: 'La autorización debe ser verdadera o falsa.' })
-  authorizeExtraScreens?: boolean;
+  @IsInt({ message: 'Los televisores adicionales deben ser un número entero.' })
+  @Min(0, { message: 'Los televisores adicionales no pueden ser negativos.' })
+  @Max(99, { message: 'El máximo es de 99 televisores adicionales.' })
+  extraScreens?: number;
 }
 
 export class CreateSiteDto extends SiteDataDto {
@@ -176,13 +182,28 @@ export class CreateSiteDto extends SiteDataDto {
 
   @ApiPropertyOptional({
     type: BusinessAdminDto,
-    description: 'El administrador de esa sede. Opcional: el dueño ya entra.',
+    description:
+      'Su administrador, si es una persona nueva. Sin él ni `adminIds`, alguien debe llevar todas las sedes.',
   })
   @IsOptional()
   @IsObject({ message: 'Los datos del administrador no son válidos.' })
   @ValidateNested()
   @Type(() => BusinessAdminDto)
   admin?: BusinessAdminDto;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description: 'Administradores de ese cliente que también llevarán la sede.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Los administradores deben ser una lista.' })
+  @ArrayMaxSize(20, { message: 'Hasta 20 administradores por sede.' })
+  @ArrayUnique({ message: 'Hay un administrador repetido.' })
+  @IsUUID('all', {
+    each: true,
+    message: 'Un administrador elegido no es válido.',
+  })
+  adminIds?: string[];
 }
 
 export class UpdateSiteDto extends PartialType(SiteDataDto) {
@@ -197,24 +218,67 @@ export class UpdateSiteDto extends PartialType(SiteDataDto) {
   clientId?: string;
 }
 
-/** La primera sede, sin administrador aparte: entra el dueño. */
-export class FirstSiteDto extends OmitType(CreateSiteDto, ['admin'] as const) {}
+/** Una sede de un cliente nuevo: quién la administra va en `admins`. */
+export class ClientSiteDto extends OmitType(CreateSiteDto, [
+  'admin',
+  'adminIds',
+] as const) {}
+
+/** Entra con su propio usuario y contraseña (SPEC-65, regla 23). */
+export class ClientAdminDto extends BusinessAdminDto {
+  @ApiPropertyOptional({
+    description: 'Todas las sedes, también las que se abran después.',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Indica si administra todas las sedes.' })
+  allSites?: boolean;
+
+  @ApiPropertyOptional({
+    type: [Number],
+    example: [0, 1],
+    description: 'O cuáles: posiciones de `sites`.',
+  })
+  @IsOptional()
+  @IsArray({ message: 'Las sedes que administra deben ser una lista.' })
+  @ArrayMaxSize(20, { message: 'Hasta 20 sedes por administrador.' })
+  @ArrayUnique({ message: 'Hay una sede repetida.' })
+  @IsInt({ each: true, message: 'Una de las sedes elegidas no es válida.' })
+  @Min(0, { each: true, message: 'Una de las sedes elegidas no es válida.' })
+  sites?: number[];
+}
 
 export class CreateClientDto extends ClientDataDto {
-  @ApiProperty({ type: FirstSiteDto })
-  @IsObject({ message: 'Faltan los datos de la primera sede.' })
-  @ValidateNested()
-  @Type(() => FirstSiteDto)
-  site: FirstSiteDto;
+  @ApiProperty({
+    type: [ClientSiteDto],
+    description: 'La primera es la principal.',
+  })
+  @IsArray({ message: 'Faltan las sedes.' })
+  @ArrayMinSize(1, { message: 'Agrega al menos una sede.' })
+  @ArrayMaxSize(20, { message: 'Hasta 20 sedes a la vez.' })
+  @ValidateNested({ each: true })
+  @Type(() => ClientSiteDto)
+  sites: ClientSiteDto[];
 
   @ApiProperty({
     type: BusinessAdminDto,
-    description: 'La cuenta del dueño: administra todas las sedes.',
+    description: 'La cuenta del dueño. No administra ninguna sede.',
   })
-  @IsObject({ message: 'Falta la cuenta del dueño.' })
+  @IsDefined({ message: 'Faltan los datos del dueño.' })
+  @IsObject({ message: 'Los datos del dueño no son válidos.' })
   @ValidateNested()
   @Type(() => BusinessAdminDto)
   owner: BusinessAdminDto;
+
+  @ApiProperty({
+    type: [ClientAdminDto],
+    description: 'Quién administra cada sede.',
+  })
+  @IsArray({ message: 'Faltan los administradores.' })
+  @ArrayMinSize(1, { message: 'Agrega al menos un administrador.' })
+  @ArrayMaxSize(20, { message: 'Hasta 20 administradores a la vez.' })
+  @ValidateNested({ each: true })
+  @Type(() => ClientAdminDto)
+  admins: ClientAdminDto[];
 }
 
 export class ListClientsDto {

@@ -30,11 +30,19 @@ export interface GraceDays {
   publicGraceDays: number;
 }
 
+/**
+ * Los televisores que ya trae una sede: la principal, los del plan; cada una de
+ * las demás, los de su propio paquete (SPEC-65).
+ */
+export const includedScreensOf = (
+  plan: { includedScreens: number; siteIncludedScreens: number },
+  isMain: boolean,
+) => (isMain ? plan.includedScreens : plan.siteIncludedScreens);
+
 export interface PlanPrices {
   monthlyPrice: number;
   extraScreenPrice: number;
   extraSitePrice: number;
-  adsPrice: number;
 }
 
 export function discountOf(period: BillingPeriod, d: Discounts): number {
@@ -50,14 +58,17 @@ export function discountOf(period: BillingPeriod, d: Discounts): number {
   }
 }
 
-/** Lo que vale una sede al mes: la primera lleva el valor del plan. */
+/**
+ * Lo que vale una sede al mes: la primera lleva el valor del plan. Los
+ * televisores incluidos no suman; solo los adicionales (SPEC-65).
+ */
 export const siteMonthlyPrice = (
   plan: PlanPrices,
-  screens: number,
+  extraScreens: number,
   isMain: boolean,
 ) =>
   (isMain ? plan.monthlyPrice : plan.extraSitePrice) +
-  Math.max(0, screens - 1) * plan.extraScreenPrice;
+  extraScreens * plan.extraScreenPrice;
 
 export interface Quote {
   /** Con los precios de lista. */
@@ -74,19 +85,17 @@ export interface Quote {
 export function quoteOf(
   plan: PlanPrices,
   options: {
-    /** Televisores contratados en cada sede; la primera es la principal. */
-    screens: number[];
-    hasAds: boolean;
+    /** Televisores ADICIONALES de cada sede; la primera es la principal. */
+    extraScreens: number[];
     period: BillingPeriod;
     agreedMonthlyPrice: number | null;
   },
   discounts: Discounts,
 ): Quote {
-  const listMonthly =
-    options.screens.reduce(
-      (sum, screens, i) => sum + siteMonthlyPrice(plan, screens, i === 0),
-      0,
-    ) + (options.hasAds ? plan.adsPrice : 0);
+  const listMonthly = options.extraScreens.reduce(
+    (sum, extra, i) => sum + siteMonthlyPrice(plan, extra, i === 0),
+    0,
+  );
   const monthly = options.agreedMonthlyPrice ?? listMonthly;
   const months = MONTHS_OF[options.period];
   const discountPercent = discountOf(options.period, discounts);
@@ -139,8 +148,30 @@ export interface AccountDates {
   period: BillingPeriod;
   kind: ClientKind;
   expiresOn: string | null;
+  trialEndsOn: string | null;
   suspendedAt: Date | null;
 }
+
+/** Lo único que ha tenido es el periodo gratuito: todavía no paga (SPEC-64). */
+export const isTrial = (
+  account: Pick<AccountDates, 'planId' | 'expiresOn' | 'trialEndsOn'>,
+) =>
+  !!account.planId &&
+  !!account.trialEndsOn &&
+  account.trialEndsOn === account.expiresOn;
+
+/** Los pagos se cuentan desde que terminó lo gratis, o desde el inicio. */
+export const anchorDayOf = (account: {
+  startsOn: string | null;
+  trialEndsOn: string | null;
+}): number | undefined => {
+  const from = account.trialEndsOn ?? account.startsOn;
+  return from ? Number(from.slice(8)) : undefined;
+};
+
+/** Días de aviso: un periodo gratuito es corto, aunque después pague anual. */
+export const noticeDaysOf = (account: AccountDates) =>
+  NOTICE_DAYS[isTrial(account) ? BillingPeriod.MONTHLY : account.period];
 
 export const graceDaysOf = (kind: ClientKind, grace: GraceDays) =>
   kind === ClientKind.PUBLIC ? grace.publicGraceDays : grace.privateGraceDays;
@@ -166,13 +197,15 @@ export function accountState(
     ? ClientStatus.SUSPENDED
     : daysLeft === null
       ? ClientStatus.NO_PLAN
-      : daysLeft > NOTICE_DAYS[account.period]
-        ? ClientStatus.ACTIVE
-        : daysLeft >= 0
-          ? ClientStatus.EXPIRING
-          : -daysLeft <= days
-            ? ClientStatus.OVERDUE
-            : ClientStatus.RESTRICTED;
+      : daysLeft >= 0 && isTrial(account)
+        ? ClientStatus.TRIAL
+        : daysLeft > NOTICE_DAYS[account.period]
+          ? ClientStatus.ACTIVE
+          : daysLeft >= 0
+            ? ClientStatus.EXPIRING
+            : -daysLeft <= days
+              ? ClientStatus.OVERDUE
+              : ClientStatus.RESTRICTED;
   return { status, daysLeft, graceEndsOn };
 }
 
@@ -206,7 +239,7 @@ export function expiryNoticeFor(
 ): { key: string; daysLeft: number } | null {
   if (account.suspendedAt || !account.planId || !account.expiresOn) return null;
   const daysLeft = daysUntil(today, account.expiresOn);
-  if (daysLeft < 0 || daysLeft > NOTICE_DAYS[account.period]) return null;
+  if (daysLeft < 0 || daysLeft > noticeDaysOf(account)) return null;
   const threshold = EXPIRY_NOTICES.find((n) => daysLeft <= n)!;
   const key = `${account.expiresOn}:${threshold}`;
   return key === account.lastExpiryNotice ? null : { key, daysLeft };

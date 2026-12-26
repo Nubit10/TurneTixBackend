@@ -1,6 +1,7 @@
 import {
   ArgumentMetadata,
   BadRequestException,
+  ValidationError,
   ValidationPipe,
 } from '@nestjs/common';
 
@@ -16,6 +17,9 @@ export const BAD_CHARACTERS =
  * - `null` en un campo opcional que no lo admite. `@IsOptional()` lo deja pasar y
  *   reventaba más adentro. Al crear es como no mandarlo; al cambiar algo que ya
  *   existe (`Update…`, `Edit…`) es un 400: ignorarlo diría que se guardó.
+ *
+ * Además, un 400 dice en `field` dónde está el primer error (`admins.1.username`,
+ * SPEC-65), para que la pantalla lleve ahí sin adivinarlo por el mensaje.
  */
 export class CleanInputPipe extends ValidationPipe {
   async transform(value: unknown, metadata: ArgumentMetadata) {
@@ -25,7 +29,23 @@ export class CleanInputPipe extends ValidationPipe {
     if (metadata.type === 'body') settleNulls(result);
     return result;
   }
+
+  createExceptionFactory() {
+    const make = super.createExceptionFactory();
+    return (errors: ValidationError[] = []) => {
+      const exception: unknown = make(errors);
+      if (!(exception instanceof BadRequestException) || !errors.length)
+        return exception;
+      const body = exception.getResponse();
+      return typeof body === 'object'
+        ? new BadRequestException({ ...body, field: pathOf(errors[0]) })
+        : exception;
+    };
+  }
 }
+
+const pathOf = ({ property, children }: ValidationError): string =>
+  children?.length ? `${property}.${pathOf(children[0])}` : property;
 
 export function hasNulCharacter(value: unknown, depth = 0): boolean {
   if (typeof value === 'string') return value.includes('\0');

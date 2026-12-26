@@ -27,31 +27,25 @@ export class Plan {
   @Column('bool', { default: false })
   integration: boolean;
 
-  /** La primera sede, con un televisor. */
+  /** La primera sede, con sus televisores incluidos. */
   @Column('int')
   monthlyPrice: number;
 
+  /** Cada televisor por encima de los incluidos. */
   @Column('int')
   extraScreenPrice: number;
 
-  /** Por sede, sin autorización del dueño. */
+  /** Los televisores que ya vienen en la sede principal (SPEC-65). */
   @Column('int')
-  maxScreens: number;
+  includedScreens: number;
 
-  /** Cada sede más, con un televisor. */
+  /** Cada sede más, con sus propios televisores incluidos. */
   @Column('int')
   extraSitePrice: number;
 
-  /** Puesta en marcha: una sola vez. */
-  @Column('int', { default: 0 })
-  setupPrice: number;
-
-  @Column('int', { default: 0 })
-  siteSetupPrice: number;
-
-  /** Publicidad en los televisores, al mes. 0: incluida. */
-  @Column('int', { default: 0 })
-  adsPrice: number;
+  /** Los televisores que ya vienen en cada sede más, dentro de su valor. */
+  @Column('int', { default: 2 })
+  siteIncludedScreens: number;
 
   /** El panel avisa si un precio acordado baja de aquí. */
   @Column('int', { default: 0 })

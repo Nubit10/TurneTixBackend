@@ -27,7 +27,8 @@ export interface NewSite {
   timeZone?: string;
   city?: string | null;
   department?: string | null;
-  contractedScreens?: number;
+  extraScreens?: number;
+  createdAt?: Date;
 }
 
 @Injectable()
@@ -71,7 +72,7 @@ export class BusinessesService {
         timeZone: site.timeZone ?? 'America/Bogota',
         city: site.city ?? null,
         department: site.department ?? null,
-        contractedScreens: site.contractedScreens ?? 1,
+        extraScreens: site.extraScreens ?? 0,
       }),
     );
     await SettingsService.createFor(manager, business);
@@ -82,7 +83,7 @@ export class BusinessesService {
     manager: EntityManager,
     businessId: string,
     admin: BusinessAdminDto,
-    /** Con institución, es su dueño: entra a todas las sedes (SPEC-56). */
+    /** Con institución, lleva todas sus sedes, también las futuras (SPEC-56). */
     organizationId: string | null = null,
   ) {
     return manager.save(
@@ -93,6 +94,26 @@ export class BusinessesService {
         username: admin.username,
         password: await hashPassword(admin.password),
         role: UserRole.ADMIN,
+        sections: null,
+      }),
+    );
+  }
+
+  /** El dueño de la institución: su cuenta, sin sedes que administrar (SPEC-65). */
+  static async createOwner(
+    manager: EntityManager,
+    organizationId: string,
+    mainSiteId: string,
+    owner: BusinessAdminDto,
+  ) {
+    return manager.save(
+      manager.create(User, {
+        businessId: mainSiteId,
+        organizationId,
+        fullName: owner.fullName,
+        username: owner.username,
+        password: await hashPassword(owner.password),
+        role: UserRole.OWNER,
         sections: null,
       }),
     );

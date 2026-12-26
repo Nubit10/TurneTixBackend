@@ -26,10 +26,10 @@ export class UsersController {
   @Get()
   @RequireSection('users')
   findAll(
-    @GetUser('businessId') businessId: string,
+    @GetUser() actor: AuthenticatedUser,
     @Query() pagination: PaginationDto,
   ) {
-    return this.usersService.findAll(businessId, pagination);
+    return this.usersService.findAll(actor, pagination);
   }
 
   /** SPEC-36: los roles con su nombre y qué hacen (tarjetas de rol). */
@@ -42,10 +42,10 @@ export class UsersController {
   @Get(':id')
   @RequireSection('users')
   findOne(
-    @GetUser('businessId') businessId: string,
+    @GetUser() actor: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.usersService.findOne(businessId, id);
+    return this.usersService.findOne(actor, id);
   }
 
   @Post()

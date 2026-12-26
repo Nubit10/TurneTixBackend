@@ -15,6 +15,7 @@ import { ExpiryNoticesJob } from './expiry-notices.job';
 import { MySitesController } from './my-sites.controller';
 import { MySitesService } from './my-sites.service';
 import { OverviewService } from './overview.service';
+import { OwnersService } from './owners.service';
 import { PaymentsService } from './payments.service';
 import { PlansService } from './plans.service';
 import { PlatformUsersService } from './platform-users.service';
@@ -29,6 +30,7 @@ import { PlatformController } from './platform.controller';
     ExpiryNoticesJob,
     MySitesService,
     OverviewService,
+    OwnersService,
     PaymentsService,
     PlansService,
     PlatformUsersService,

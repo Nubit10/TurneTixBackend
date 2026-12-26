@@ -55,9 +55,6 @@ export class Organization {
   @Column('int', { nullable: true })
   agreedMonthlyPrice: number | null;
 
-  @Column('bool', { default: false })
-  hasAds: boolean;
-
   @Column('text', { nullable: true })
   contractNumber: string | null;
 
@@ -67,6 +64,13 @@ export class Organization {
   /** Hasta cuándo está pagado: el próximo pago vence ese día. */
   @Column('date', { nullable: true })
   expiresOn: string | null;
+
+  /**
+   * Hasta cuándo es gratis, si el dueño se lo dio (SPEC-64). Mientras sea igual a
+   * `expiresOn`, no ha pagado: el primer pago corre el vencimiento desde aquí.
+   */
+  @Column('date', { nullable: true })
+  trialEndsOn: string | null;
 
   @Column('text', { nullable: true })
   notes: string | null;
